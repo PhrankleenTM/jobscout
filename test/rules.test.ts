@@ -44,11 +44,16 @@ test("role aliases match, other roles do not", () => {
   assert.equal(status({ title: "React Developer" }), "pass");
   assert.equal(status({ title: "Sales Executive" }), "reject");
 });
-test("a role only in the description goes to review", () => {
-  assert.equal(status({ title: "Graduate Recruitment (3 Positions)", description: "Roles: Frontend Developer, Driver" }), "review");
+test("a role only in the description is not enough", () => {
+  assert.equal(status({ title: "Graduate Recruitment (3 Positions)", description: "Roles: Frontend Developer, Driver" }), "reject");
+});
+test("senior titles are rejected when you asked for entry level", () => {
+  assert.equal(status({ title: "Customer Services Manager" }), "reject");
+  assert.equal(status({ title: "Frontend Developer" }), "pass");
 });
 test("location applies to on-site jobs only", () => {
   assert.equal(status({ location: "Abuja" }), "reject");
+  assert.equal(status({ location: "Abuja", workMode: "Unknown" }), "reject");
   assert.equal(status({ location: "Anywhere", workMode: "Remote" }), "pass");
 });
 test("minimum salary", () => {

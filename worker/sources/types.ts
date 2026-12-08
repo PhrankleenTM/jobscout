@@ -38,38 +38,52 @@ export function toDate(value: unknown): string | null {
   return null;
 }
 
-/** Reads naira amounts like "N500,000", "₦500k", "NGN 1,200,000". */
+/** Reads naira amounts like "N500,000", "₦500k", "NGN 1,200,000". Skips fees and vague numbers. */
 export function parseNaira(text: string): number | null {
-  const match = text.match(/(?:₦|N|NGN)\s?([\d][\d,.]*)\s*(k|m)?/i);
-  if (!match) return null;
-  let amount = Number(match[1].replace(/,/g, ""));
-  if (!Number.isFinite(amount) || amount <= 0) return null;
-  const suffix = match[2]?.toLowerCase();
-  if (suffix === "k") amount *= 1000;
-  if (suffix === "m") amount *= 1_000_000;
-  const around = text.toLowerCase();
-  if (/(per annum|annual|yearly|a year)/.test(around)) amount = Math.round(amount / 12);
-  // The column is a 32-bit integer, and anything this large is a misread, not a salary.
-  if (amount > 100_000_000) return null;
-  return Math.round(amount);
+  const pattern = /(?:₦|N|NGN)\s?([\d][\d,.]*)\s*(k|m)?/gi;
+  for (const match of text.matchAll(pattern)) {
+    const index = match.index ?? 0;
+    const context = text.slice(Math.max(0, index - 50), index + match[0].length + 50).toLowerCase();
+    if (/fee|registration|application|training|deposit|form\b/.test(context)) continue;
+    if (!/salary|pay\b|monthly|per month|compensation|allowance|stipend|naira/.test(context)) continue;
+    let amount = Number(match[1].replace(/,/g, ""));
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const suffix = match[2]?.toLowerCase();
+    if (suffix === "k") amount *= 1000;
+    if (suffix === "m") amount *= 1_000_000;
+    if (/(per annum|annual|yearly|a year)/.test(context)) amount = Math.round(amount / 12);
+    // The column is a 32-bit integer, and anything this large is a misread, not a salary.
+    if (amount > 100_000_000) continue;
+    return Math.round(amount);
+  }
+  return null;
+}
+
+export function decodeEntities(text: string): string {
+  return text
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, num) => String.fromCodePoint(Number(num)))
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&");
 }
 
 export function stripHtml(html: string): string {
-  return html
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&#\d+;/g, " ")
+  return decodeEntities(
+    html
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]+>/g, " "),
+  )
     .replace(/\s+/g, " ")
     .trim();
 }
 
 export function titleCompany(title: string): { title: string; company: string } {
-  const cleaned = title.replace(/\s+/g, " ").trim();
+  const cleaned = decodeEntities(title).replace(/\s+/g, " ").trim();
   const at = cleaned.match(/^(.*?)\s+(?:at|@)\s+(.+)$/i);
   if (at) return { title: at[1].trim(), company: at[2].trim() };
   const hiring = cleaned.match(/^(.+?)\s+(?:job recruitment|recruitment|vacancy|is hiring)/i);

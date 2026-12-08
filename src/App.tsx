@@ -284,7 +284,7 @@ function Scout() {
                   <div>
                     <b>{job.title}</b>
                     <p className="hint">
-                      {[job.company, job.location, job.work_mode, job.posted_at].filter(Boolean).join(" · ")}
+                      {[job.company, job.location, job.work_mode, job.posted_at, job.monthly_salary ? `₦${job.monthly_salary.toLocaleString("en-NG")}/month` : null].filter(Boolean).join(" · ")}
                     </p>
                     <p className={`verdict ${job.status}`}>
                       {job.status === "new" ? "Passes your rules" : `Check this: ${job.reject_reasons.join(", ")}`}

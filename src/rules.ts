@@ -62,11 +62,26 @@ export function checkJob(job: Job, prefs: Preferences, now: Date = new Date()): 
   }
   if (job.deadline && job.deadline < today) reject.push("Deadline has passed");
 
-  if (!roleMatches(job.title, prefs.roles)) {
-    // A multi-position advert lists its roles near the top. Deep boilerplate mentions do not count.
-    if (roleMatches(job.description.slice(0, 800), prefs.roles)) review.push("Role only mentioned in the description");
-    else reject.push("Not one of your roles");
-  }
+  if (!roleMatches(job.title, prefs.roles)) reject.push("Not one of your roles");
+
+  // Seniority is read from the title only. Unstated levels are left for AI extraction later.
+  const title = clean(job.title);
+  const senior = ["senior", "manager", "head", "director", "lead", "principal", "chief", "supervisor"];
+  const junior = ["intern", "internship", "graduate trainee", "trainee", "entry level", "nysc"];
+  const wantsSenior = prefs.levels.some((l) => l === "Mid level" || l === "Senior");
+  const wantsJunior = prefs.levels.some((l) => l === "Internship" || l === "Graduate trainee" || l === "Entry level");
+  if (senior.some((w) => has(title, w)) && !wantsSenior) reject.push("More senior than you asked for");
+  if (junior.some((w) => has(title, w)) && !wantsJunior && !wantsSenior) reject.push("More junior than you asked for");
+
+  // Job type is only judged when the advert says it plainly.
+  const body = `${job.title} ${job.description}`.toLowerCase();
+  const saidType =
+    /\bintern(ship)?\b/.test(body) ? "Internship"
+    : /\bpart[- ]time\b/.test(body) ? "Part-time"
+    : /\bcontract(?:or)?\b/.test(body) ? "Contract"
+    : /\bfull[- ]time\b/.test(body) ? "Full-time"
+    : null;
+  if (saidType && !prefs.jobTypes.includes(saidType)) reject.push(`${saidType} is switched off`);
 
   const company = clean(job.company);
   if (prefs.blockedCompanies.some((c) => has(company, c) || has(c, company))) reject.push("Blocked company");
@@ -80,7 +95,9 @@ export function checkJob(job: Job, prefs: Preferences, now: Date = new Date()): 
 
   if (job.workMode === "Unknown") review.push("Work mode not stated");
   else if (!prefs.workModes.includes(job.workMode)) reject.push(`${job.workMode} is switched off`);
-  else if (job.workMode !== "Remote" && !prefs.relocate) {
+
+  // Location applies to every job that is not remote, even when the work mode is unstated.
+  if (job.workMode !== "Remote" && !prefs.relocate) {
     if (!job.location.trim()) review.push("Location not stated");
     else if (!prefs.locations.some((l) => has(job.location, l))) reject.push("Outside your locations");
   }
