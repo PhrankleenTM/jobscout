@@ -67,6 +67,14 @@ async function updateApplicationStatus(db: PoolClient, userId: string, applicati
 
 type Claims = { sub: string; email?: string };
 
+/** A YYYY-MM-DD day from a date string, timestamp or Date object. */
+function day(value: unknown): string | null {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString().slice(0, 10);
+  const found = String(value).match(/\d{4}-\d{2}-\d{2}/);
+  return found ? found[0] : null;
+}
+
 async function authenticate(header: string | undefined): Promise<Claims | null> {
   if (!header?.toLowerCase().startsWith("bearer ")) return null;
   try {
@@ -169,10 +177,14 @@ app.patch("/api/settings", async (c) => {
   const body = await c.req.json<Record<string, unknown>>().catch(() => null);
   if (!body) return c.json({ error: "Expected a settings object" }, 400);
 
-  const paused = typeof body.paused === "boolean" ? body.paused : null;
-  const testMode = typeof body.testMode === "boolean" ? body.testMode : null;
-  const testEmail = typeof body.testEmail === "string" ? body.testEmail : null;
-  const autoSend = typeof body.autoSendEnabled === "boolean" ? body.autoSendEnabled : null;
+  const bool = (camel: string, snake: string) => {
+    const value = body[camel] ?? body[snake];
+    return typeof value === "boolean" ? value : null;
+  };
+  const paused = bool("paused", "paused");
+  const testMode = bool("testMode", "test_mode");
+  const testEmail = typeof body.testEmail === "string" ? body.testEmail : typeof body.test_email === "string" ? body.test_email : null;
+  const autoSend = bool("autoSendEnabled", "auto_send_enabled");
 
   const row = await withUser(id, async (db) => {
     await db.query("insert into settings (user_id) values ($1) on conflict (user_id) do nothing", [id]);
@@ -322,13 +334,12 @@ app.post("/api/applications/prepare", async (c) => {
   if (!loaded.job || !loaded.prefs) return c.json({ error: "That job was not found" }, 404);
 
   if (loaded.job.posted_at) {
-    const posted = String(loaded.job.posted_at).slice(0, 10);
+    const posted = day(loaded.job.posted_at);
     const cutoff = new Date(Date.now() + 3_600_000 - 14 * 86_400_000).toISOString().slice(0, 10);
+    if (!posted) return c.json({ error: "The posting date could not be read, so it cannot be applied to." }, 410);
     if (posted < cutoff) return c.json({ error: "This job is older than 14 days, so it cannot be applied to." }, 410);
   }
 
-  const day = (value: unknown) =>
-    value ? (typeof value === "string" ? value.slice(0, 10) : new Date(value as Date).toISOString().slice(0, 10)) : null;
   const input: JobInput = {
     id: loaded.job.id,
     title: loaded.job.title,
@@ -553,10 +564,13 @@ app.post("/api/applications/:applicationId/send", async (c) => {
   if (sentToday >= loaded.prefs.dailyCap) return c.json({ error: `Daily limit of ${loaded.prefs.dailyCap} reached.` }, 429);
 
   if (loaded.posted_at) {
-    const age = Math.round((Date.parse(today) - Date.parse(String(loaded.posted_at).slice(0, 10))) / 86_400_000);
+    const posted = day(loaded.posted_at);
+    const age = posted ? Math.round((Date.parse(today) - Date.parse(posted)) / 86_400_000) : Number.NaN;
+    if (!posted || Number.isNaN(age)) return c.json({ error: "The posting date could not be read." }, 410);
     if (age > 14) return c.json({ error: "This job is older than 14 days." }, 410);
   }
-  if (loaded.deadline && String(loaded.deadline).slice(0, 10) < today) {
+  const deadline = day(loaded.deadline);
+  if (deadline && deadline < today) {
     return c.json({ error: "The deadline has passed." }, 410);
   }
   if (/rotic/i.test(loaded.company)) return c.json({ error: "That employer is blocked." }, 403);
