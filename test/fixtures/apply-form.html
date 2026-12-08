@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Apply for Frontend Developer</title></head>
+  <body>
+    <h1>Apply for Frontend Developer</h1>
+    <form id="form">
+      <label for="full">Full name</label>
+      <input id="full" name="fullName" autocomplete="name" />
+
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" autocomplete="email" />
+
+      <label for="phone">Phone number</label>
+      <input id="phone" name="phone" type="tel" autocomplete="tel" />
+
+      <label for="cover">Cover letter</label>
+      <textarea id="cover" name="coverLetter"></textarea>
+
+      <label for="cv">Upload your CV</label>
+      <input id="cv" name="cv" type="file" accept="application/pdf" />
+
+      <button type="submit">Send application</button>
+    </form>
+    <div id="out"></div>
+    <script>
+      document.getElementById("form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        document.getElementById("out").textContent = "Thanks " + document.getElementById("full").value;
+      });
+    </script>
+  </body>
+</html>
