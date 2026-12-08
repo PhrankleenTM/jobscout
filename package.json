@@ -9,6 +9,7 @@
         "test": "tsx --test test/rules.test.ts",
         "test:form": "tsx --test test/form-fill.test.ts",
         "apply-form": "tsx worker/apply-form.ts",
+        "auto-send": "tsx worker/auto-send.ts",
         "scout": "tsx worker/run.ts",
         "gmail-auth": "tsx worker/gmail-auth.ts",
         "prepare-apps": "tsx worker/prepare.ts"

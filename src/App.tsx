@@ -696,7 +696,14 @@ function Scout() {
               )}
               <Slider id="score" label="Minimum match score" shown={`${prefs.minScore}`} min={40} max={95} step={5} value={prefs.minScore} onChange={(v) => set("minScore", v)} />
               <Slider id="cap" label="Daily limit" shown={`${prefs.dailyCap} a day`} min={1} max={20} value={prefs.dailyCap} onChange={(v) => set("dailyCap", v)} />
-              <Toggle id="auto" checked={false} disabled onChange={() => {}}><b>Auto-send strong matches</b><small>Unlocks after 20 approved applications</small></Toggle>
+              <Toggle id="auto" checked={settings?.auto_send_enabled ?? false} disabled={(settings?.approvals_count ?? 0) < 20} onChange={(v) => updateSetting({ auto_send_enabled: v })}>
+                <b>Auto-send strong matches</b>
+                <small>
+                  {(settings?.approvals_count ?? 0) < 20
+                    ? `${settings?.approvals_count ?? 0} of 20 approvals so far`
+                    : "On: sends only jobs that pass every check"}
+                </small>
+              </Toggle>
             </Card>
           </>
         )}

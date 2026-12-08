@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import { gemini, geminiConfigured } from "./ai/gemini";
 import type { FeedbackExample, ScoreJob } from "./ai/types";
+import { sendTelegram, telegramConfigured } from "../functions/api/lib/telegram";
 import { checkJob, roleMatches } from "../src/rules";
 import type { Preferences } from "../src/types";
 import { hotNigerianJobs } from "./sources/hotnigerianjobs";
@@ -54,6 +55,7 @@ async function main() {
   if (!userId) throw new Error("Set SCOUT_USER_ID to the auth user id.");
 
   const runId = `collect-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+  const failures: string[] = [];
   const pool = new Pool({ connectionString, max: 2 });
   // A dropped idle connection must not crash the whole run.
   pool.on("error", (error) => console.error("Database pool error:", error.message));
@@ -82,7 +84,7 @@ async function main() {
     );
 
   try {
-    const { prefs } = await withUser(async (db) => {
+    const { prefs, summary } = await withUser(async (db) => {
       const prefsRow = await db.query("select data from preferences where user_id = $1", [userId]);
       const prefs = (prefsRow.rows[0]?.data ?? {}) as Preferences;
 
@@ -107,7 +109,9 @@ async function main() {
       let duplicates = 0;
       settled.forEach((result, i) => {
         if (result.status === "rejected") {
-          console.warn(`[warn] ${chosen[i].name} failed: ${String(result.reason)}`);
+          const message = `${chosen[i].name}: ${String(result.reason)}`;
+          failures.push(message);
+          console.warn(`[warn] ${message}`);
           return;
         }
         for (const job of result.value) {
@@ -183,11 +187,14 @@ async function main() {
       const summary = `Collected ${jobs.length} unique jobs from ${chosen.length} sources (${duplicates} duplicates removed). ${summarise(jobs)}. Pass ${counts.pass}, review ${counts.review}, reject ${counts.reject}.`;
       await log(db, "info", summary, counts);
       console.log(summary);
-      return { prefs };
+      return { prefs, summary };
     });
 
     if (!geminiConfigured()) {
       await withUser((db) => log(db, "warn", "No Gemini key, so nothing was scored."));
+      if (telegramConfigured()) {
+        await sendTelegram(`Job Scout daily run\n${summary}\nNo AI key, so nothing was scored.`).catch((error) => console.warn("telegram summary failed", error));
+      }
       return;
     }
 
@@ -286,6 +293,15 @@ async function main() {
             tally,
           ),
     );
+    if (telegramConfigured()) {
+      const lines = [
+        "Job Scout daily run",
+        summary,
+        `Gemini: ${tally.shortlisted} shortlisted, ${tally.review} to review, ${tally.rejected} rejected, ${tally.failed} failed.`,
+      ];
+      if (failures.length) lines.push(`Problems:\n${failures.join("\n")}`);
+      await sendTelegram(lines.join("\n")).catch((error) => console.warn("telegram summary failed", error));
+    }
   } finally {
     await pool.end();
   }

@@ -48,6 +48,23 @@ app.use("*", async (c, next) => {
   for (const [k, v] of Object.entries(headers)) c.res.headers.set(k, v);
 });
 
+async function updateApplicationStatus(db: PoolClient, userId: string, applicationId: string, status: string) {
+  const prior = await db.query("select status, approved_at from applications where id = $1 and user_id = $2 for update", [applicationId, userId]);
+  if (!prior.rows[0]) return null;
+  const updated = await db.query(
+    `update applications set status = $3,
+       approved_at = case when $3 = 'approved' then coalesce(approved_at, now()) else approved_at end,
+       updated_at = now()
+     where id = $1 and user_id = $2 returning id, status, updated_at`,
+    [applicationId, userId, status],
+  );
+  // Only a first approval counts toward unlocking auto-send.
+  if (status === "approved" && !prior.rows[0].approved_at) {
+    await db.query("update settings set approvals_count = approvals_count + 1, updated_at = now() where user_id = $1", [userId]);
+  }
+  return updated.rows[0];
+}
+
 type Claims = { sub: string; email?: string };
 
 async function authenticate(header: string | undefined): Promise<Claims | null> {
@@ -494,14 +511,7 @@ app.patch("/api/applications/:applicationId", async (c) => {
   if (!body?.status || !allowed.includes(body.status)) {
     return c.json({ error: `Expected one of: ${allowed.join(", ")}` }, 400);
   }
-  const row = await withUser(id, async (db) => {
-    const updated = await db.query(
-      `update applications set status = $3, approved_at = case when $3 = 'approved' then now() else approved_at end, updated_at = now()
-       where id = $1 and user_id = $2 returning id, status, updated_at`,
-      [c.req.param("applicationId"), id, body.status],
-    );
-    return updated.rows[0] ?? null;
-  });
+  const row = await withUser(id, (db) => updateApplicationStatus(db, id, c.req.param("applicationId"), body.status as string));
   if (!row) return c.json({ error: "That application was not found" }, 404);
   return c.json({ application: row });
 });
@@ -635,14 +645,7 @@ app.post("/api/telegram/webhook", async (c) => {
     const [action, applicationId] = String(update.callback_query.data ?? "").split(":");
     if ((action === "approve" || action === "skip") && applicationId) {
       const status = action === "approve" ? "approved" : "skipped";
-      const row = await withUser(userId, async (db) => {
-        const updated = await db.query(
-          `update applications set status = $3, approved_at = case when $3 = 'approved' then now() else approved_at end, updated_at = now()
-           where id = $1 and user_id = $2 returning id`,
-          [applicationId, userId, status],
-        );
-        return updated.rows[0] ?? null;
-      });
+      const row = await withUser(userId, (db) => updateApplicationStatus(db, userId, applicationId, status));
       await answerCallback(update.callback_query.id, row ? (status === "approved" ? "Approved" : "Skipped") : "Not found").catch(() => {});
       const original = String(update.callback_query.message?.text ?? "Application");
       if (update.callback_query.message?.message_id) {
