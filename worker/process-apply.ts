@@ -113,7 +113,7 @@ try {
     }
   }
 } finally {
-  if (telegramConfigured()) {
+  if (telegramConfigured() && counts.filled + counts.submitted + counts.blocked + counts.failed > 0) {
     await sendTelegram(
       `Job Scout forms\nFilled: ${counts.filled}. Submitted after approval: ${counts.submitted}. Blocked: ${counts.blocked}. Failed: ${counts.failed}.`,
     ).catch((error) => console.warn("telegram summary failed", error));
