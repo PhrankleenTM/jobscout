@@ -45,6 +45,9 @@ export interface FoundJob {
   reject_reasons: string[];
   score: number | null;
   score_reasons: string | null;
+  feedback_verdict: "good" | "no" | null;
+  feedback_reasons: string[] | null;
+  feedback_note: string | null;
 }
 
 export const EMPTY_PREFS: Preferences = {
@@ -146,4 +149,11 @@ export const api = {
     }),
 
   deleteCv: () => request<{ ok: true }>("/api/cv", { method: "DELETE" }),
+
+  saveFeedback: (jobId: string, verdict: "good" | "no", reasons: string[] = [], note = "") =>
+    request<{ ok: true }>("/api/feedback", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jobId, verdict, reasons, note }),
+    }),
 };

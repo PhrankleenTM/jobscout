@@ -11,6 +11,7 @@ const ORIGINS = (process.env.APP_ORIGINS ?? "")
   .filter(Boolean);
 
 const pool = new Pool({ connectionString: process.env.APP_DATABASE_URL, max: 5 });
+pool.on("error", (error) => console.error("Database pool error:", error.message));
 attachDatabasePool(pool);
 
 const s3 = new S3Client({ forcePathStyle: true });
@@ -243,16 +244,39 @@ app.get("/api/jobs", async (c) => {
   const id = c.get("claims").sub;
   const rows = await withUser(id, (db) =>
     db.query(
-      `select id, source, source_url, title, company, location, work_mode, posted_at, deadline,
-              monthly_salary, status, reject_reasons, score, score_reasons
-       from jobs
-       where user_id = $1 and status in ('new', 'review')
-       order by posted_at desc nulls last, found_at desc
+      `select j.id, j.source, j.source_url, j.title, j.company, j.location, j.work_mode, j.posted_at, j.deadline,
+              j.monthly_salary, j.status, j.reject_reasons, j.score, j.score_reasons,
+              f.verdict as feedback_verdict, f.reasons as feedback_reasons, f.note as feedback_note
+       from jobs j
+       left join feedback f on f.job_id = j.id and f.user_id = j.user_id
+       where j.user_id = $1 and j.status in ('new', 'review', 'shortlisted')
+       order by j.score desc nulls last, j.posted_at desc nulls last, j.found_at desc
        limit 60`,
       [id],
     ),
   );
   return c.json({ jobs: rows.rows });
+});
+
+app.post("/api/feedback", async (c) => {
+  const id = c.get("claims").sub;
+  const body = await c.req
+    .json<{ jobId?: string; verdict?: string; reasons?: string[]; note?: string }>()
+    .catch(() => null);
+  if (!body?.jobId || (body.verdict !== "good" && body.verdict !== "no")) {
+    return c.json({ error: "Expected a jobId and a verdict of good or no" }, 400);
+  }
+  const reasons = Array.isArray(body.reasons) ? body.reasons.filter((r) => typeof r === "string").slice(0, 10) : [];
+  const note = typeof body.note === "string" ? body.note.slice(0, 1000) : "";
+  await withUser(id, (db) =>
+    db.query(
+      `insert into feedback (user_id, job_id, verdict, reasons, note) values ($1, $2, $3, $4, $5)
+       on conflict (user_id, job_id) do update set
+         verdict = excluded.verdict, reasons = excluded.reasons, note = excluded.note, created_at = now()`,
+      [id, body.jobId, body.verdict, reasons, note],
+    ),
+  );
+  return c.json({ ok: true });
 });
 
 app.onError((error, c) => {

@@ -31,6 +31,17 @@ function Icon({ name }: { name: keyof typeof ICONS }) {
 
 const daysAgo = (n: number) => lagosDate(new Date(Date.now() - n * 86_400_000));
 
+/** The AI stores reasons as JSON text. Older rows may be plain text. */
+function aiReasons(text: string | null): string[] {
+  if (!text) return [];
+  try {
+    const value = JSON.parse(text) as { reasons?: unknown };
+    return Array.isArray(value.reasons) ? value.reasons.filter((r): r is string => typeof r === "string") : [];
+  } catch {
+    return [text];
+  }
+}
+
 // Made-up listings, only to show how your settings filter jobs.
 const EXAMPLES: Job[] = [
   { id: "a", title: "Frontend Developer", company: "Example Fintech", location: "Ikeja, Lagos", workMode: "Hybrid", postedAt: daysAgo(2), deadline: null, description: "React, TypeScript", monthlySalary: 250000 },
@@ -216,6 +227,19 @@ function Scout() {
     await api.deleteCv();
   };
 
+  const rateJob = async (job: FoundJob, verdict: "good" | "no", reasons: string[] = []) => {
+    const before = jobs;
+    setJobs((all) =>
+      all.map((j) => (j.id === job.id ? { ...j, feedback_verdict: verdict, feedback_reasons: reasons } : j)),
+    );
+    try {
+      await api.saveFeedback(job.id, verdict, reasons, job.feedback_note ?? "");
+    } catch {
+      setJobs(before);
+      setJobsError("Your feedback could not be saved. Try again.");
+    }
+  };
+
   const text = (k: "fullName" | "email" | "phone" | "portfolio" | "github" | "linkedin" | "qualification" | "certifications" | "yearsExperience" | "availability" | "expectedSalary" | "minSalary", label: string, placeholder = "", type = "text") => (
     <label className="field" htmlFor={k}>
       <span className="label">{label}</span>
@@ -283,13 +307,38 @@ function Scout() {
               {jobs.map((job) => (
                 <article className="job-row" key={job.id}>
                   <div>
-                    <b>{job.title}</b>
+                    <div className="row">
+                      <b>{job.title}</b>
+                      {job.score !== null && <span className={`score ${job.status}`}>{job.score}</span>}
+                    </div>
                     <p className="hint">
                       {[job.company, job.location, job.work_mode, job.posted_at, job.monthly_salary ? `₦${job.monthly_salary.toLocaleString("en-NG")}/month` : null].filter(Boolean).join(" · ")}
                     </p>
-                    <p className={`verdict ${job.status}`}>
-                      {job.status === "new" ? "Passes your rules" : `Check this: ${job.reject_reasons.join(", ")}`}
-                    </p>
+                    {aiReasons(job.score_reasons).length > 0 && (
+                      <ul className="reasons">
+                        {aiReasons(job.score_reasons).map((reason) => <li key={reason}>{reason}</li>)}
+                      </ul>
+                    )}
+                    {job.status === "review" && job.score === null && (
+                      <p className="verdict review">Check this: {job.reject_reasons.join(", ")}</p>
+                    )}
+                    <div className="two actions job-actions">
+                      <button type="button" className="yes" aria-pressed={job.feedback_verdict === "good"} onClick={() => rateJob(job, "good")}>Good match</button>
+                      <button type="button" className="no" aria-pressed={job.feedback_verdict === "no"} onClick={() => rateJob(job, "no", job.feedback_reasons ?? [])}>Not for me</button>
+                    </div>
+                    {job.feedback_verdict === "no" && (
+                      <div className="chips">
+                        {REJECT_REASONS.map((reason) => {
+                          const on = (job.feedback_reasons ?? []).includes(reason);
+                          const next = on ? (job.feedback_reasons ?? []).filter((r) => r !== reason) : [...(job.feedback_reasons ?? []), reason];
+                          return (
+                            <button type="button" key={reason} className="chip" aria-pressed={on} onClick={() => rateJob(job, "no", next)}>
+                              {reason}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                   <a href={job.source_url} target="_blank" rel="noreferrer">Open</a>
                 </article>

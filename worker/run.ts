@@ -1,7 +1,10 @@
-// Collects jobs from every source, removes duplicates, applies the hard rules, and stores them in Neon.
+// Collects jobs from every source, removes duplicates, applies the hard rules,
+// stores them in Neon, then has the AI extract details and score the survivors.
 import { createHash } from "node:crypto";
-import { Pool } from "pg";
-import { checkJob } from "../src/rules";
+import { Pool, type PoolClient } from "pg";
+import { gemini, geminiConfigured } from "./ai/gemini";
+import type { FeedbackExample, ScoreJob } from "./ai/types";
+import { checkJob, roleMatches } from "../src/rules";
 import type { Preferences } from "../src/types";
 import { hotNigerianJobs } from "./sources/hotnigerianjobs";
 import { indeedAlerts } from "./sources/indeed";
@@ -41,6 +44,8 @@ function summarise(jobs: SourceJob[]): string {
   return [...counts].map(([name, n]) => `${name}: ${n}`).join(", ");
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function main() {
   const connectionString = process.env.SCOUT_DATABASE_URL ?? process.env.APP_DATABASE_URL ?? process.env.DATABASE_URL;
   const userId = process.env.SCOUT_USER_ID;
@@ -49,111 +54,223 @@ async function main() {
 
   const runId = `collect-${new Date().toISOString().replace(/[:.]/g, "-")}`;
   const pool = new Pool({ connectionString, max: 2 });
-  const client = await pool.connect();
-  const log = async (level: "info" | "warn" | "error", message: string, detail?: unknown) => {
-    console.log(`[${level}] ${message}`);
-    await client.query(
+  // A dropped idle connection must not crash the whole run.
+  pool.on("error", (error) => console.error("Database pool error:", error.message));
+
+  /** Runs one short transaction with the row level security user set. */
+  async function withUser<T>(fn: (db: PoolClient) => Promise<T>): Promise<T> {
+    const db = await pool.connect();
+    try {
+      await db.query("begin");
+      await db.query("select set_config('app.user_id', $1, true)", [userId]);
+      const result = await fn(db);
+      await db.query("commit");
+      return result;
+    } catch (error) {
+      await db.query("rollback").catch(() => {});
+      throw error;
+    } finally {
+      db.release();
+    }
+  }
+
+  const log = (db: PoolClient, level: "info" | "warn" | "error", message: string, detail?: unknown) =>
+    db.query(
       "insert into run_logs (user_id, run_id, kind, level, message, detail) values ($1, $2, 'collect', $3, $4, $5::jsonb)",
       [userId, runId, level, message, detail ? JSON.stringify(detail) : null],
     );
-  };
 
   try {
-    await client.query("begin");
-    await client.query("select set_config('app.user_id', $1, true)", [userId]);
-    const prefsRow = await client.query("select data from preferences where user_id = $1", [userId]);
-    const prefs = (prefsRow.rows[0]?.data ?? {}) as Preferences;
+    const { prefs } = await withUser(async (db) => {
+      const prefsRow = await db.query("select data from preferences where user_id = $1", [userId]);
+      const prefs = (prefsRow.rows[0]?.data ?? {}) as Preferences;
 
-    const chosen = prefs.sources?.length ? SOURCES.filter((s) => prefs.sources.includes(s.name)) : SOURCES;
-    const settled = await Promise.allSettled(chosen.map((source) => source.fetchJobs()));
+      const chosen = prefs.sources?.length ? SOURCES.filter((s) => prefs.sources.includes(s.name)) : SOURCES;
+      const settled = await Promise.allSettled(chosen.map((source) => source.fetchJobs()));
 
-    const jobs: SourceJob[] = [];
-    const seen = new Set<string>();
-    let duplicates = 0;
-    settled.forEach((result, i) => {
-      if (result.status === "rejected") {
-        console.log(`[warn] ${chosen[i].name} failed: ${String(result.reason)}`);
-        return;
-      }
-      for (const job of result.value) {
-        const key = fingerprint(job);
-        if (seen.has(key)) {
-          duplicates++;
-          continue;
+      const jobs: SourceJob[] = [];
+      const seen = new Set<string>();
+      let duplicates = 0;
+      settled.forEach((result, i) => {
+        if (result.status === "rejected") {
+          console.warn(`[warn] ${chosen[i].name} failed: ${String(result.reason)}`);
+          return;
         }
-        seen.add(key);
-        jobs.push(job);
+        for (const job of result.value) {
+          const key = fingerprint(job);
+          if (seen.has(key)) {
+            duplicates++;
+            continue;
+          }
+          seen.add(key);
+          jobs.push(job);
+        }
+      });
+
+      const counts = { pass: 0, review: 0, reject: 0, stored: 0 };
+      for (const job of jobs) {
+        const verdict = checkJob(
+          {
+            id: job.sourceUrl,
+            title: job.title,
+            company: job.company,
+            location: job.location,
+            workMode: job.workMode,
+            postedAt: job.postedAt,
+            deadline: job.deadline,
+            description: job.description,
+            monthlySalary: job.monthlySalary,
+          },
+          prefs,
+        );
+        counts[verdict.status === "pass" ? "pass" : verdict.status === "review" ? "review" : "reject"]++;
+        const status = verdict.status === "pass" ? "new" : verdict.status === "review" ? "review" : "rejected";
+        const email = job.description.match(EMAIL)?.[0] ?? null;
+        const result = await db.query(
+          `insert into jobs (user_id, source, source_url, title, company, location, work_mode, description,
+                             monthly_salary, posted_at, deadline, apply_method, apply_email, apply_url,
+                             fingerprint, status, reject_reasons, raw)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb)
+           on conflict (user_id, fingerprint) do update set
+             title = excluded.title,
+             company = excluded.company,
+             location = excluded.location,
+             work_mode = excluded.work_mode,
+             description = excluded.description,
+             monthly_salary = coalesce(excluded.monthly_salary, jobs.monthly_salary),
+             posted_at = coalesce(excluded.posted_at, jobs.posted_at),
+             deadline = coalesce(excluded.deadline, jobs.deadline),
+             apply_email = coalesce(excluded.apply_email, jobs.apply_email),
+             updated_at = now()`,
+          [
+            userId,
+            job.source,
+            job.sourceUrl,
+            job.title,
+            job.company,
+            job.location || null,
+            job.workMode === "Unknown" ? null : job.workMode,
+            job.description,
+            job.monthlySalary,
+            job.postedAt,
+            job.deadline,
+            email ? "email" : "unknown",
+            email,
+            job.sourceUrl,
+            fingerprint(job),
+            status,
+            verdict.reasons,
+            JSON.stringify(job),
+          ],
+        );
+        counts.stored += result.rowCount ?? 0;
       }
+
+      const summary = `Collected ${jobs.length} unique jobs from ${chosen.length} sources (${duplicates} duplicates removed). ${summarise(jobs)}. Pass ${counts.pass}, review ${counts.review}, reject ${counts.reject}.`;
+      await log(db, "info", summary, counts);
+      console.log(summary);
+      return { prefs };
     });
 
-    const counts = { pass: 0, review: 0, reject: 0, stored: 0 };
-    for (const job of jobs) {
-      const verdict = checkJob(
-        {
-          id: job.sourceUrl,
-          title: job.title,
-          company: job.company,
-          location: job.location,
-          workMode: job.workMode,
-          postedAt: job.postedAt,
-          deadline: job.deadline,
-          description: job.description,
-          monthlySalary: job.monthlySalary,
-        },
-        prefs,
-      );
-      counts[verdict.status === "pass" ? "pass" : verdict.status === "review" ? "review" : "reject"]++;
-      const status = verdict.status === "pass" ? "new" : verdict.status === "review" ? "review" : "rejected";
-      const email = job.description.match(EMAIL)?.[0] ?? null;
-      const result = await client.query(
-        `insert into jobs (user_id, source, source_url, title, company, location, work_mode, description,
-                           monthly_salary, posted_at, deadline, apply_method, apply_email, apply_url,
-                           fingerprint, status, reject_reasons, raw)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb)
-         on conflict (user_id, fingerprint) do update set
-           title = excluded.title,
-           company = excluded.company,
-           location = excluded.location,
-           work_mode = excluded.work_mode,
-           description = excluded.description,
-           monthly_salary = coalesce(excluded.monthly_salary, jobs.monthly_salary),
-           posted_at = coalesce(excluded.posted_at, jobs.posted_at),
-           deadline = coalesce(excluded.deadline, jobs.deadline),
-           apply_email = coalesce(excluded.apply_email, jobs.apply_email),
-           updated_at = now()`,
-        [
-          userId,
-          job.source,
-          job.sourceUrl,
-          job.title,
-          job.company,
-          job.location || null,
-          job.workMode === "Unknown" ? null : job.workMode,
-          job.description,
-          job.monthlySalary,
-          job.postedAt,
-          job.deadline,
-          email ? "email" : "unknown",
-          email,
-          job.sourceUrl,
-          fingerprint(job),
-          status,
-          verdict.reasons,
-          JSON.stringify(job),
-        ],
-      );
-      counts.stored += result.rowCount ?? 0;
+    if (!geminiConfigured()) {
+      await withUser((db) => log(db, "warn", "No Gemini key, so nothing was scored."));
+      return;
     }
 
-    const summary = `Collected ${jobs.length} unique jobs from ${chosen.length} sources (${duplicates} duplicates removed). ${summarise(jobs)}. Pass ${counts.pass}, review ${counts.review}, reject ${counts.reject}.`;
-    await log("info", summary, counts);
-    await client.query("commit");
-  } catch (error) {
-    await client.query("rollback").catch(() => {});
-    console.error(error);
-    process.exitCode = 1;
+    const feedback = await withUser(async (db) => {
+      const rows = await db.query(
+        `select j.title, j.company, f.verdict, f.reasons, f.note
+         from feedback f join jobs j on j.id = f.job_id and j.user_id = f.user_id
+         where f.user_id = $1 order by f.created_at desc limit 15`,
+        [userId],
+      );
+      return rows.rows as FeedbackExample[];
+    });
+
+    const max = Math.max(1, Number(process.env.AI_MAX_JOBS ?? 10));
+    const candidates = await withUser(async (db) => {
+      const rows = await db.query(
+        `select id, title, company, location, work_mode, posted_at, deadline, monthly_salary, description, source_url
+         from jobs
+         where user_id = $1 and status in ('new', 'review') and score is null
+         order by found_at asc limit $2`,
+        [userId, max],
+      );
+      return rows.rows as ScoreJob[];
+    });
+
+    const tally = { shortlisted: 0, review: 0, rejected: 0, failed: 0 };
+    let first = true;
+    for (const row of candidates) {
+      if (!first) await sleep(Number(process.env.AI_DELAY_MS ?? 6500));
+      first = false;
+      try {
+        const verdict = await gemini.judge({ job: row, prefs, feedback });
+
+        const reasons = [
+          ...(verdict.closed ? ["The advert looks closed"] : []),
+          ...(verdict.scam ? ["Looks like a scam"] : []),
+          ...verdict.reasons,
+        ];
+        const status: "shortlisted" | "review" | "rejected" =
+          verdict.scam || verdict.closed
+            ? "rejected"
+            : verdict.score >= prefs.minScore
+              ? "shortlisted"
+              : verdict.score >= 40
+                ? "review"
+                : "rejected";
+
+        const title =
+          verdict.title && (!roleMatches(row.title, prefs.roles) || /recruitment|positions/i.test(row.title))
+            ? verdict.title
+            : row.title;
+        const company = row.company === "Unknown employer" && verdict.company ? verdict.company : row.company;
+        const location = row.location || verdict.location || null;
+        const workMode = row.workMode || (verdict.workMode === "Unknown" ? null : verdict.workMode);
+
+        await withUser((db) =>
+          db.query(
+            `update jobs set
+               title = $2, company = $3, location = $4, work_mode = $5,
+               monthly_salary = coalesce(monthly_salary, $6),
+               deadline = coalesce(deadline, $7::date),
+               score = $8, score_reasons = $9, status = $10, reject_reasons = $11,
+               raw = raw || $12::jsonb, updated_at = now()
+             where id = $1 and user_id = $13`,
+            [
+              row.id,
+              title,
+              company,
+              location,
+              workMode,
+              verdict.monthlySalaryNaira,
+              verdict.deadline,
+              verdict.score,
+              JSON.stringify({ reasons, level: verdict.level, jobType: verdict.jobType, provider: gemini.name }),
+              status,
+              status === "rejected" ? reasons : [],
+              JSON.stringify({ ai: verdict }),
+              userId,
+            ],
+          ),
+        );
+        tally[status]++;
+      } catch (error) {
+        tally.failed++;
+        console.warn(`[warn] scoring ${row.title} failed: ${String(error)}`);
+      }
+    }
+
+    await withUser((db) =>
+      log(
+        db,
+        tally.failed === candidates.length ? "error" : "info",
+        `Gemini scored ${candidates.length - tally.failed} of ${candidates.length} jobs: ${tally.shortlisted} shortlisted, ${tally.review} to review, ${tally.rejected} rejected${tally.failed ? `, ${tally.failed} failed` : ""}.`,
+        tally,
+      ),
+    );
   } finally {
-    client.release();
     await pool.end();
   }
 }
