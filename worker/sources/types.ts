@@ -98,12 +98,36 @@ const STATES = [
   "Gombe", "Taraba", "Yobe", "Zamfara", "Sokoto", "Kebbi", "Jigawa", "Katsina", "Nasarawa", "Bayelsa", "Ebonyi",
 ];
 
+const CITY_TO_STATE: Record<string, string> = {
+  awka: "Anambra",
+  onitsha: "Anambra",
+  nnewi: "Anambra",
+  ikeja: "Lagos",
+  ikoyi: "Lagos",
+  ajah: "Lagos",
+  lekki: "Lagos",
+  "victoria island": "Lagos",
+  "yaba": "Lagos",
+  asaba: "Delta",
+  warri: "Delta",
+  "port harcourt": "Rivers",
+  aba: "Abia",
+  owerri: "Imo",
+  "ado ekiti": "Ekiti",
+  akure: "Ondo",
+  minna: "Niger",
+  makurdi: "Benue",
+};
+
 /** The first Nigerian state named in the text, or empty when none is found. */
 export function guessLocation(text: string): string {
   const lower = text.toLowerCase();
   for (const state of STATES) {
     const pattern = new RegExp(`\\b${state.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
     if (pattern.test(lower)) return state;
+  }
+  for (const [city, state] of Object.entries(CITY_TO_STATE)) {
+    if (new RegExp(`\\b${city}\\b`).test(lower)) return state;
   }
   return "";
 }

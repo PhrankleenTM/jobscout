@@ -4,6 +4,7 @@ import { Pool } from "pg";
 import { checkJob } from "../src/rules";
 import type { Preferences } from "../src/types";
 import { hotNigerianJobs } from "./sources/hotnigerianjobs";
+import { indeedAlerts } from "./sources/indeed";
 import { jobbermanAlerts } from "./sources/jobberman";
 import { myJobMag } from "./sources/myjobmag";
 import { remotive } from "./sources/remotive";
@@ -15,7 +16,7 @@ try {
   // In CI the values come from the environment instead.
 }
 
-const SOURCES: Source[] = [myJobMag, hotNigerianJobs, remotive, jobbermanAlerts];
+const SOURCES: Source[] = [myJobMag, hotNigerianJobs, remotive, jobbermanAlerts, indeedAlerts];
 
 const clean = (s: string) =>
   s
@@ -110,6 +111,10 @@ async function main() {
                            fingerprint, status, reject_reasons, raw)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb)
          on conflict (user_id, fingerprint) do update set
+           title = excluded.title,
+           company = excluded.company,
+           location = excluded.location,
+           work_mode = excluded.work_mode,
            description = excluded.description,
            monthly_salary = coalesce(excluded.monthly_salary, jobs.monthly_salary),
            posted_at = coalesce(excluded.posted_at, jobs.posted_at),

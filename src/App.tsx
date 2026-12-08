@@ -121,6 +121,7 @@ const SOURCES = [
   ["HotNigerianJobs", "Nigerian jobs, from its public feed"],
   ["Remotive", "Remote roles worldwide"],
   ["Jobberman email alerts", "Reads the alerts sent to your inbox"],
+  ["Indeed email alerts", "Reads the alerts sent to your inbox"],
   ["X", "Paid, charged per post read"],
 ];
 
