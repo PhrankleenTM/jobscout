@@ -395,6 +395,17 @@ function Scout() {
     }
   };
 
+  const markApplied = async (job: FoundJob) => {
+    if (!job.application_id) return;
+    try {
+      await api.markApplied(job.application_id);
+      setJobs((all) => all.map((j) => (j.application_id === job.application_id ? { ...j, application_status: "sent" } : j)));
+      await refreshApps();
+    } catch (e) {
+      setJobsError(e instanceof Error ? e.message : "That could not be marked as applied.");
+    }
+  };
+
   const refreshApps = async () => {
     try {
       const found = await api.applications();
@@ -566,10 +577,19 @@ function Scout() {
                               <button type="button" className="no" onClick={() => setAppStatus(job.application_id as string, "skipped")}>Skip</button>
                             </>
                           )}
-                          {job.application_status === "approved" && (
+                          {job.application_status === "approved" && job.apply_email && (
                             <button type="button" className="primary" disabled={sending.includes(job.application_id as string)} onClick={() => sendApp(job)}>
                               {sending.includes(job.application_id as string) ? "Sending..." : "Send application"}
                             </button>
+                          )}
+                          {job.application_status === "approved" && !job.apply_email && (
+                            <>
+                              <a className="button" href={job.apply_url ?? job.source_url} target="_blank" rel="noreferrer">Open application page</a>
+                              <button type="button" onClick={() => markApplied(job)}>Mark as applied</button>
+                            </>
+                          )}
+                          {job.application_status === "approved" && !job.apply_email && (
+                            <p className="hint">No email in this listing. Apply on the site, then mark it applied.</p>
                           )}
                           {job.application_status && !["draft", "approved"].includes(job.application_status) && (
                             <span className="verdict">{job.application_status}</span>

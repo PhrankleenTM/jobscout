@@ -55,6 +55,9 @@ export interface FoundJob {
   email_subject: string | null;
   email_body: string | null;
   cv_file_id: string | null;
+  apply_method: string;
+  apply_email: string | null;
+  apply_url: string | null;
 }
 
 export interface ApplicationSummary {
@@ -236,6 +239,11 @@ export const api = {
 
   sendApplication: (applicationId: string) =>
     request<{ ok: true; to: string; testMode: boolean; gmailId: string }>(`/api/applications/${applicationId}/send`, {
+      method: "POST",
+    }),
+
+  markApplied: (applicationId: string) =>
+    request<{ ok: true; application: { id: string; status: string } }>(`/api/applications/${applicationId}/mark-sent`, {
       method: "POST",
     }),
 };

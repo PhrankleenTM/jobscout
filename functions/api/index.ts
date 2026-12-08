@@ -280,6 +280,7 @@ app.get("/api/jobs", async (c) => {
     db.query(
       `select j.id, j.source, j.source_url, j.title, j.company, j.location, j.work_mode, j.posted_at, j.deadline,
               j.monthly_salary, j.status, j.reject_reasons, j.score, j.score_reasons,
+              j.apply_method, j.apply_email, j.apply_url,
               f.verdict as feedback_verdict, f.reasons as feedback_reasons, f.note as feedback_note,
               a.id as application_id, a.status as application_status, a.error as application_error,
               a.cover_letter, a.email_subject, a.email_body, a.cv_file_id
@@ -685,6 +686,20 @@ app.post("/api/telegram/webhook", async (c) => {
 
   if (update.message) await sendTelegram("Job Scout is connected. I will send application approvals here.").catch(() => {});
   return c.json({ ok: true });
+});
+
+app.post("/api/applications/:applicationId/mark-sent", async (c) => {
+  const id = c.get("claims").sub;
+  const row = await withUser(id, async (db) => {
+    const updated = await db.query(
+      `update applications set status = 'sent', sent_at = now(), sent_to = 'applied on the site', error = null, updated_at = now()
+       where id = $1 and user_id = $2 and status in ('approved', 'draft') returning id, status, updated_at`,
+      [c.req.param("applicationId"), id],
+    );
+    return updated.rows[0] ?? null;
+  });
+  if (!row) return c.json({ error: "That application was not found or is already sent." }, 404);
+  return c.json({ ok: true, application: row });
 });
 
 app.onError((error, c) => {
