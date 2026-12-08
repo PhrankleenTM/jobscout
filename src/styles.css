@@ -144,3 +144,7 @@ pre { margin:8px 0 0; max-height:260px; overflow:auto; white-space:pre-wrap; ove
 /* Telegram channel rows */
 .channel-row { display:flex; align-items:center; gap:8px }
 .channel-row .toggle { flex:1 }
+
+/* Keep the primary action readable inside action rows, in both themes */
+.actions .primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent) }
+.actions .primary:disabled { opacity:.6; cursor:default }
