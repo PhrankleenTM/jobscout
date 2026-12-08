@@ -9,7 +9,7 @@
         "test": "tsx --test test/rules.test.ts",
         "scout": "tsx worker/run.ts",
         "gmail-auth": "tsx worker/gmail-auth.ts",
-        "prepare": "tsx worker/prepare.ts"
+        "prepare-apps": "tsx worker/prepare.ts"
     },
     "dependencies": {
         "@aws-sdk/client-s3": "^3.1186.0",
