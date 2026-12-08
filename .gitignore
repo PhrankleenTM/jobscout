@@ -11,3 +11,4 @@ dist/
 out/
 cv_sample/
 samples/
+.tmp-*
