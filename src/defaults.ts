@@ -1,0 +1,38 @@
+// Personal starting values. Clear these before putting the repo on a public GitHub.
+import type { Preferences } from "./types";
+
+export const DEFAULTS: Preferences = {
+  roles: ["Frontend developer", "Administrative officer"],
+  levels: ["Internship", "Graduate trainee", "Entry level"],
+  jobTypes: ["Full-time", "Contract", "Internship"],
+  workModes: ["On-site", "Hybrid", "Remote"],
+  locations: ["Lagos", "Anambra"],
+  minSalary: "",
+  keepUnlistedSalary: true,
+  maxAgeDays: 14,
+  blockedCompanies: ["Rotic Aluminium Extrusion"],
+  blockedWords: ["registration fee", "training fee", "application fee", "commission only", "network marketing"],
+  fullName: "Eziofor Franklyn Okechukwu",
+  email: "",
+  phone: "",
+  portfolio: "https://main-portfolio-psi-drab.vercel.app",
+  github: "https://github.com/PhrankleenTM",
+  linkedin: "",
+  qualification: "B.Sc(Ed) Physics, Nnamdi Azikiwe University",
+  certifications: "TRCN, IELTS",
+  yearsExperience: "",
+  availability: "",
+  expectedSalary: "",
+  relocate: false,
+  baseCv: "",
+  cvName: "",
+  cvPages: 0,
+  hideEmployers: ["Rotic Aluminium Extrusion"],
+  writingRules:
+    "Use only true facts from my base CV. No em dashes. Sound human.\nBenigle Technologies title: Customer Service Representative for customer support roles, Solar Installation Technician for everything else.\nPut TRCN and IELTS on teaching and English related CVs.",
+  tone: "Warm and direct",
+  sources: ["MyJobMag", "HotNigerianJobs", "Remotive"],
+  minScore: 70,
+  dailyCap: 10,
+  autoSend: false,
+};

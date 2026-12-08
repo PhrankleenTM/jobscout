@@ -1,0 +1,9 @@
+{
+  "rewrites": [
+    {
+      "source": "/neon-auth/:path*",
+      "destination": "/api/auth?path=:path*"
+    },
+    { "source": "/reset-password", "destination": "/index.html" }
+  ]
+}

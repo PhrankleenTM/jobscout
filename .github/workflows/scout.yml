@@ -1,0 +1,29 @@
+name: Job Scout
+
+on:
+  schedule:
+    - cron: "0 5 * * *" # 06:00 in Lagos (UTC+1)
+  workflow_dispatch:
+
+concurrency:
+  group: job-scout
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  scout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run scout
+        env:
+          SCOUT_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SCOUT_USER_ID: ${{ secrets.SCOUT_USER_ID }}

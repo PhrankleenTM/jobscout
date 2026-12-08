@@ -1,0 +1,450 @@
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import AuthScreen from "./AuthScreen";
+import CvUpload from "./CvUpload";
+import { api, EMPTY_PREFS, type FoundJob } from "./api";
+import { authClient } from "./auth";
+import { checkJob, lagosDate, MAX_AGE_DAYS } from "./rules";
+import { REJECT_REASONS, type Feedback, type Job, type Preferences } from "./types";
+
+const TABS = ["Search", "About me", "Applying", "Feedback"] as const;
+
+const ICONS = {
+  Search: "M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm5 12 4.5 4.5",
+  "About me": "M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8ZM4.5 20a7.5 7.5 0 0 1 15 0",
+  Applying: "M21 3 3 10.5l7 3 3 7L21 3ZM10 13.5 21 3",
+  Feedback: "M4 5h16v11H9l-5 4V5Zm4 4h8M8 12h5",
+  target: "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18Zm0 5a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z",
+  pin: "M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11Zm0-13a3 3 0 1 1 0 6 3 3 0 0 1 0-6Z",
+  clock: "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18Zm0 4v5l3 2",
+  shield: "M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6l-7-3Zm-3 9 2 2 4-4",
+  link: "M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1m2 4a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1",
+  doc: "M7 3h7l5 5v13H7V3Zm7 0v5h5M10 13h6M10 17h6",
+};
+
+function Icon({ name }: { name: keyof typeof ICONS }) {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={ICONS[name]} />
+    </svg>
+  );
+}
+
+const daysAgo = (n: number) => lagosDate(new Date(Date.now() - n * 86_400_000));
+
+// Made-up listings, only to show how your settings filter jobs.
+const EXAMPLES: Job[] = [
+  { id: "a", title: "Frontend Developer", company: "Example Fintech", location: "Ikeja, Lagos", workMode: "Hybrid", postedAt: daysAgo(2), deadline: null, description: "React, TypeScript", monthlySalary: 250000 },
+  { id: "b", title: "Admin Assistant", company: "Example Logistics", location: "Awka, Anambra", workMode: "On-site", postedAt: daysAgo(30), deadline: null, description: "Records and scheduling", monthlySalary: null },
+  { id: "c", title: "Office Assistant", company: "Example Ventures", location: "Lagos", workMode: "On-site", postedAt: daysAgo(1), deadline: null, description: "Applicants pay a registration fee", monthlySalary: 90000 },
+];
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="field">
+      <div className="label">{label}</div>
+      {hint && <div className="hint">{hint}</div>}
+      {children}
+    </div>
+  );
+}
+
+function Chips<T extends string>({ options, value, onChange }: { options: readonly T[]; value: T[]; onChange: (v: T[]) => void }) {
+  return (
+    <div className="chips">
+      {options.map((o) => {
+        const on = value.includes(o);
+        return (
+          <button type="button" key={o} className="chip" aria-pressed={on} onClick={() => onChange(on ? value.filter((v) => v !== o) : [...value, o])}>
+            {o}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function TagList({ id, suggestions = [], value, onChange, placeholder }: { id: string; suggestions?: string[]; value: string[]; onChange: (v: string[]) => void; placeholder: string }) {
+  const [draft, setDraft] = useState("");
+  const add = () => {
+    const t = draft.trim();
+    if (t && !value.some((v) => v.toLowerCase() === t.toLowerCase())) onChange([...value, t]);
+    setDraft("");
+  };
+  const options = [...new Set([...suggestions, ...value])];
+  return (
+    <>
+      {options.length > 0 && <Chips options={options} value={value} onChange={onChange} />}
+      <div className="add">
+        <input id={id} aria-label={placeholder} value={draft} placeholder={placeholder} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), add())} />
+        <button type="button" onClick={add}>Add</button>
+      </div>
+    </>
+  );
+}
+
+function Toggle({ id, checked, onChange, children, disabled }: { id: string; checked: boolean; onChange: (v: boolean) => void; children: ReactNode; disabled?: boolean }) {
+  return (
+    <label className="toggle" htmlFor={id}>
+      <input id={id} type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <span>{children}</span>
+    </label>
+  );
+}
+
+function Card({ icon, title, sub, children }: { icon: keyof typeof ICONS; title: string; sub?: string; children: ReactNode }) {
+  return (
+    <section className="card">
+      <div className="card-head">
+        <span className="badge"><Icon name={icon} /></span>
+        <div>
+          <h2>{title}</h2>
+          {sub && <p className="hint">{sub}</p>}
+        </div>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Slider({ id, label, shown, min, max, step = 1, value, onChange }: { id: string; label: string; shown: string; min: number; max: number; step?: number; value: number; onChange: (v: number) => void }) {
+  const fill = `${((value - min) / (max - min)) * 100}%`;
+  return (
+    <label className="field" htmlFor={id}>
+      <span className="row"><span className="label">{label}</span><output>{shown}</output></span>
+      <input id={id} type="range" min={min} max={max} step={step} value={value} style={{ "--fill": fill } as CSSProperties} onChange={(e) => onChange(Number(e.target.value))} />
+    </label>
+  );
+}
+
+const SOURCES = [
+  ["MyJobMag", "Nigerian jobs, from its public feed"],
+  ["HotNigerianJobs", "Nigerian jobs, from its public feed"],
+  ["Remotive", "Remote roles worldwide"],
+  ["Jobberman email alerts", "Reads the alerts sent to your inbox"],
+  ["X", "Paid, charged per post read"],
+];
+
+function Scout() {
+  const [prefs, setPrefs] = useState<Preferences | null>(null);
+  const [feedback, setFeedback] = useState<Feedback[]>([]);
+  const [tab, setTab] = useState<(typeof TABS)[number]>("Search");
+  const [saved, setSaved] = useState<"loading" | "saving" | "saved" | "error">("loading");
+  const [loadError, setLoadError] = useState("");
+  const [jobs, setJobs] = useState<FoundJob[]>([]);
+  const [jobsError, setJobsError] = useState("");
+  const skipSave = useRef(true);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .state()
+      .then((state) => {
+        if (!alive) return;
+        skipSave.current = true;
+        setPrefs(state.preferences ?? EMPTY_PREFS);
+        setSaved("saved");
+      })
+      .catch((e: unknown) => {
+        if (!alive) return;
+        setLoadError(e instanceof Error ? e.message : "Your settings could not be loaded.");
+        setSaved("error");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .jobs()
+      .then((found) => {
+        if (alive) setJobs(found.jobs);
+      })
+      .catch((e: unknown) => {
+        if (alive) setJobsError(e instanceof Error ? e.message : "Could not load your job list.");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!prefs) return;
+    if (skipSave.current) {
+      skipSave.current = false;
+      return;
+    }
+    setSaved("saving");
+    const timer = setTimeout(() => {
+      api
+        .savePreferences(prefs)
+        .then(() => setSaved("saved"))
+        .catch(() => setSaved("error"));
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [prefs]);
+
+  const set = <K extends keyof Preferences>(k: K, v: Preferences[K]) => setPrefs((p) => (p ? { ...p, [k]: v } : p));
+
+  if (!prefs) {
+    return (
+      <div className="app">
+        <main>
+          <section className="card">
+            <h2>{loadError ? "Could not load your settings" : "Loading your settings"}</h2>
+            {loadError ? (
+              <>
+                <p className="error" role="alert">{loadError}</p>
+                <button className="primary" type="button" onClick={() => window.location.reload()}>Try again</button>
+              </>
+            ) : (
+              <p className="hint">One moment.</p>
+            )}
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  const uploadCv = async (file: File, pages: number) => {
+    await api.uploadCv(file, pages);
+  };
+
+  const removeCv = async () => {
+    await api.deleteCv();
+  };
+
+  const text = (k: "fullName" | "email" | "phone" | "portfolio" | "github" | "linkedin" | "qualification" | "certifications" | "yearsExperience" | "availability" | "expectedSalary" | "minSalary", label: string, placeholder = "", type = "text") => (
+    <label className="field" htmlFor={k}>
+      <span className="label">{label}</span>
+      <input id={k} type={type} value={prefs[k]} placeholder={placeholder} onChange={(e) => set(k, e.target.value)} />
+    </label>
+  );
+
+  const missing = [
+    !prefs.roles.length && "a role",
+    !prefs.workModes.length && "a work mode",
+    !prefs.locations.length && prefs.workModes.some((m) => m !== "Remote") && !prefs.relocate && "a location",
+    !prefs.email.trim() && "your email",
+    !prefs.phone.trim() && "your phone number",
+    !prefs.cvName && "your base CV",
+  ].filter(Boolean);
+  const ready = Math.round(((6 - missing.length) / 6) * 100);
+  const places = [...prefs.locations, ...(prefs.workModes.includes("Remote") ? ["Remote"] : [])];
+
+  const rate = (jobId: string, patch: Partial<Feedback>) =>
+    setFeedback((all) => {
+      const old = all.find((f) => f.jobId === jobId) ?? { jobId, verdict: "good" as const, reasons: [], note: "" };
+      return [...all.filter((f) => f.jobId !== jobId), { ...old, ...patch }];
+    });
+
+  return (
+    <div className="app">
+      <header className="hero">
+        <div className="radar" aria-hidden="true"><i /><i /><i /></div>
+        <div className="row">
+          <div className="brand"><span><Icon name="target" /></span> Job Scout</div>
+          <button className="link signout" type="button" onClick={() => authClient.signOut()}>Sign out</button>
+        </div>
+        <h1>{prefs.roles.length > 2 ? `${prefs.roles.slice(0, 2).join(", ")} and ${prefs.roles.length - 2} more` : prefs.roles.join(" and ") || "Pick a role to start"}</h1>
+        <div className="tags">
+          <span><Icon name="pin" />{places.join(", ") || "No location yet"}</span>
+          <span><Icon name="clock" />Last {prefs.maxAgeDays} {prefs.maxAgeDays === 1 ? "day" : "days"}</span>
+        </div>
+        <div className="meter">
+          <div className="row"><span>{missing.length ? "Setup" : "Setup complete"}</span><b>{ready}%</b></div>
+          <div className="bar"><div style={{ width: `${ready}%` }} /></div>
+          {missing.length > 0 && <p>Still needed: {missing.join(", ")}</p>}
+        </div>
+      </header>
+
+      <nav>
+        {TABS.map((t) => (
+          <button type="button" key={t} aria-current={t === tab ? "page" : undefined} onClick={() => { setTab(t); window.scrollTo({ top: 0 }); }}>
+            <Icon name={t} /><span>{t}</span>
+          </button>
+        ))}
+      </nav>
+
+      <main key={tab}>
+        {tab === "Search" && (
+          <>
+            <section className="card">
+              <div className="card-head">
+                <span className="badge"><Icon name="Search" /></span>
+                <div>
+                  <h2>Found for you</h2>
+                  <p className="hint">{jobs.length ? `${jobs.length} fresh listings from your sources.` : "Nothing yet. The scout runs once a day."}</p>
+                </div>
+              </div>
+              {jobsError && <p className="error" role="alert">{jobsError}</p>}
+              {jobs.map((job) => (
+                <article className="job-row" key={job.id}>
+                  <div>
+                    <b>{job.title}</b>
+                    <p className="hint">
+                      {[job.company, job.location, job.work_mode, job.posted_at].filter(Boolean).join(" · ")}
+                    </p>
+                    <p className={`verdict ${job.status}`}>
+                      {job.status === "new" ? "Passes your rules" : `Check this: ${job.reject_reasons.join(", ")}`}
+                    </p>
+                  </div>
+                  <a href={job.source_url} target="_blank" rel="noreferrer">Open</a>
+                </article>
+              ))}
+            </section>
+            <Card icon="target" title="What you want" sub="The scout only hunts for these.">
+              <Field label="Roles"><TagList id="role" placeholder="Add another role" suggestions={["Frontend developer", "Administrative officer", "Customer service", "Data entry", "Operations officer", "Teacher", "Solar technician"]} value={prefs.roles} onChange={(v) => set("roles", v)} /></Field>
+              <Field label="Experience level"><Chips options={["Internship", "Graduate trainee", "Entry level", "Mid level", "Senior"] as const} value={prefs.levels} onChange={(v) => set("levels", v)} /></Field>
+              <Field label="Job type"><Chips options={["Full-time", "Part-time", "Contract", "Internship"] as const} value={prefs.jobTypes} onChange={(v) => set("jobTypes", v)} /></Field>
+            </Card>
+            <Card icon="pin" title="Where">
+              <Field label="Work mode"><Chips options={["On-site", "Hybrid", "Remote"] as const} value={prefs.workModes} onChange={(v) => set("workModes", v)} /></Field>
+              <Field label="Locations"><TagList id="location" placeholder="Add a city or state" suggestions={["Lagos", "Anambra", "Abuja", "Enugu", "Port Harcourt"]} value={prefs.locations} onChange={(v) => set("locations", v)} /></Field>
+              <Toggle id="relocate" checked={prefs.relocate} onChange={(v) => set("relocate", v)}>I can relocate, so show any location</Toggle>
+            </Card>
+            <Card icon="clock" title="Pay and freshness">
+              {text("minSalary", "Minimum monthly pay (₦)", "No minimum")}
+              <Toggle id="unlisted" checked={prefs.keepUnlistedSalary} onChange={(v) => set("keepUnlistedSalary", v)}>Keep jobs that don't state pay</Toggle>
+              <Slider id="age" label="Posted within" shown={`${prefs.maxAgeDays} days`} min={1} max={MAX_AGE_DAYS} value={prefs.maxAgeDays} onChange={(v) => set("maxAgeDays", v)} />
+            </Card>
+            <Card icon="shield" title="Never show me" sub="Include your current employer so it never gets an application.">
+              <Field label="Companies"><TagList id="company" placeholder="Add a company" value={prefs.blockedCompanies} onChange={(v) => set("blockedCompanies", v)} /></Field>
+              <Field label="Adverts that mention"><TagList id="word" placeholder="Add a word or phrase" value={prefs.blockedWords} onChange={(v) => set("blockedWords", v)} /></Field>
+            </Card>
+          </>
+        )}
+
+        {tab === "About me" && (
+          <>
+            <Card icon="About me" title="Contact">
+              {text("fullName", "Full name")}
+              <div className="two">
+                {text("email", "Email you apply with", "you@example.com", "email")}
+                {text("phone", "Phone number", "Your number", "tel")}
+              </div>
+            </Card>
+            <Card icon="link" title="Links">
+              {text("portfolio", "Portfolio", "https://", "url")}
+              {text("github", "GitHub", "https://", "url")}
+              {text("linkedin", "LinkedIn", "https://", "url")}
+            </Card>
+            <Card icon="doc" title="Background" sub="Used to answer application questions.">
+              {text("qualification", "Highest qualification")}
+              {text("certifications", "Certifications")}
+              <div className="two">
+                {text("yearsExperience", "Years of experience", "For example, 1")}
+                {text("availability", "When can you start?", "For example, in 2 weeks")}
+              </div>
+              {text("expectedSalary", "Expected monthly pay (₦)", "Used when asked")}
+            </Card>
+            <Card icon="doc" title="Base CV" sub="Upload your original CV. Tailored versions will use only what is in it.">
+              <CvUpload
+                cv={prefs}
+                onChange={(cv) => setPrefs((p) => (p ? { ...p, ...cv } : p))}
+                onFile={uploadCv}
+                onRemove={removeCv}
+              />
+            </Card>
+          </>
+        )}
+
+        {tab === "Applying" && (
+          <>
+            <Card icon="doc" title="How it writes">
+              <Field label="Tone">
+                <div className="segmented">
+                  {(["Warm and direct", "Formal"] as const).map((t) => (
+                    <button type="button" key={t} aria-pressed={prefs.tone === t} onClick={() => set("tone", t)}>{t}</button>
+                  ))}
+                </div>
+              </Field>
+              <label className="field" htmlFor="rules">
+                <span className="label">Writing rules</span>
+                <textarea id="rules" rows={7} value={prefs.writingRules} onChange={(e) => set("writingRules", e.target.value)} />
+              </label>
+              <Field label="Leave these employers off my CV"><TagList id="hide" placeholder="Add an employer" value={prefs.hideEmployers} onChange={(v) => set("hideEmployers", v)} /></Field>
+            </Card>
+            <Card icon="Search" title="Where to look">
+              <div className="list">
+                {SOURCES.map(([name, about]) => (
+                  <Toggle key={name} id={`src-${name}`} checked={prefs.sources.includes(name)} onChange={(on) => set("sources", on ? [...prefs.sources, name] : prefs.sources.filter((x) => x !== name))}>
+                    <b>{name}</b><small>{about}</small>
+                  </Toggle>
+                ))}
+              </div>
+            </Card>
+            <Card icon="Applying" title="Sending">
+              <Slider id="score" label="Minimum match score" shown={`${prefs.minScore}`} min={40} max={95} step={5} value={prefs.minScore} onChange={(v) => set("minScore", v)} />
+              <Slider id="cap" label="Daily limit" shown={`${prefs.dailyCap} a day`} min={1} max={20} value={prefs.dailyCap} onChange={(v) => set("dailyCap", v)} />
+              <Toggle id="auto" checked={false} disabled onChange={() => {}}><b>Auto-send strong matches</b><small>Unlocks after 20 approved applications</small></Toggle>
+            </Card>
+          </>
+        )}
+
+        {tab === "Feedback" && (
+          <>
+            <p className="notice">These three jobs are made-up examples. They show how your settings filter listings and how you'll rate real ones.</p>
+            {EXAMPLES.map((job) => {
+              const v = checkJob(job, prefs);
+              const f = feedback.find((x) => x.jobId === job.id);
+              return (
+                <article className={`card job ${v.status}`} key={job.id}>
+                  <div className="card-head">
+                    <span className="avatar" aria-hidden="true">{job.company.replace("Example ", "")[0]}</span>
+                    <div>
+                      <h2>{job.title}</h2>
+                      <p className="hint">{job.company} · {job.location} · {job.workMode}</p>
+                    </div>
+                  </div>
+                  <div className="verdict">{v.status === "pass" ? "Passes your rules" : `${v.status === "reject" ? "Rejected" : "Check this"}: ${v.reasons.join(", ")}`}</div>
+                  <div className="two actions">
+                    <button type="button" className="yes" aria-pressed={f?.verdict === "good"} onClick={() => rate(job.id, { verdict: "good", reasons: [] })}>Good match</button>
+                    <button type="button" className="no" aria-pressed={f?.verdict === "no"} onClick={() => rate(job.id, { verdict: "no" })}>Not for me</button>
+                  </div>
+                  {f?.verdict === "no" && (
+                    <Field label="Why not?">
+                      <Chips options={REJECT_REASONS} value={f.reasons as (typeof REJECT_REASONS)[number][]} onChange={(r) => rate(job.id, { reasons: r })} />
+                      {f.reasons.includes("Don't want this company") && !prefs.blockedCompanies.includes(job.company) && (
+                        <button type="button" className="link" onClick={() => set("blockedCompanies", [...prefs.blockedCompanies, job.company])}>Skip {job.company} from now on</button>
+                      )}
+                    </Field>
+                  )}
+                  {f && <input id={`note-${job.id}`} aria-label="Note for the scout" placeholder="Tell the scout anything else" value={f.note} onChange={(e) => rate(job.id, { note: e.target.value })} />}
+                </article>
+              );
+            })}
+          </>
+        )}
+
+        <footer>
+          {saved === "saving" && "Saving to your account..."}
+          {saved === "saved" && "Saved to your account."}
+          {saved === "error" && "Could not save. Check your connection and try again."}
+          {saved === "loading" && "Loading your settings..."} The scout checks your sources once a day.
+        </footer>
+      </main>
+    </div>
+  );
+}
+
+export default function App() {
+  const session = authClient.useSession();
+
+  if (session.isPending) {
+    return (
+      <div className="app">
+        <main>
+          <section className="card">
+            <h2>Checking your session</h2>
+            <p className="hint">One moment.</p>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  if (!session.data) return <AuthScreen />;
+  return <Scout />;
+}
