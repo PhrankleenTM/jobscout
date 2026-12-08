@@ -263,12 +263,14 @@ async function main() {
     }
 
     await withUser((db) =>
-      log(
-        db,
-        tally.failed === candidates.length ? "error" : "info",
-        `Gemini scored ${candidates.length - tally.failed} of ${candidates.length} jobs: ${tally.shortlisted} shortlisted, ${tally.review} to review, ${tally.rejected} rejected${tally.failed ? `, ${tally.failed} failed` : ""}.`,
-        tally,
-      ),
+      candidates.length === 0
+        ? log(db, "info", "No new jobs to score.")
+        : log(
+            db,
+            tally.failed === candidates.length ? "error" : "info",
+            `Gemini scored ${candidates.length - tally.failed} of ${candidates.length} jobs: ${tally.shortlisted} shortlisted, ${tally.review} to review, ${tally.rejected} rejected${tally.failed ? `, ${tally.failed} failed` : ""}.`,
+            tally,
+          ),
     );
   } finally {
     await pool.end();
