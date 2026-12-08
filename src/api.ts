@@ -48,6 +48,24 @@ export interface FoundJob {
   feedback_verdict: "good" | "no" | null;
   feedback_reasons: string[] | null;
   feedback_note: string | null;
+  application_id: string | null;
+  application_status: string | null;
+  application_error: string | null;
+  cover_letter: string | null;
+  email_subject: string | null;
+  email_body: string | null;
+  cv_file_id: string | null;
+}
+
+export interface PreparedApplication {
+  id: string;
+  status: string;
+  error: string | null;
+  cv_file_id: string;
+  file_name: string;
+  cover_letter: string;
+  email_subject: string;
+  email_body: string;
 }
 
 export const EMPTY_PREFS: Preferences = {
@@ -156,4 +174,12 @@ export const api = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ jobId, verdict, reasons, note }),
     }),
+
+  prepare: (jobId: string) =>
+    request<{ application: PreparedApplication; truth: { supported: boolean; problems: string[] } }>(
+      "/api/applications/prepare",
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jobId }) },
+    ),
+
+  cvUrl: (fileId: string) => request<{ url: string }>(`/api/cv-url/${fileId}`),
 };

@@ -134,3 +134,9 @@ pre { margin:8px 0 0; max-height:260px; overflow:auto; white-space:pre-wrap; ove
 .reasons li { margin:2px 0 }
 .job-actions { margin-top:8px }
 .job-actions button { padding:8px 12px; border-radius:9px }
+
+/* Prepared application */
+.prepared { margin-top:10px; border-top:1px solid var(--line); padding-top:8px }
+.prepared .ok { color:var(--good); font-size:13px; font-weight:600 }
+.prepared summary { cursor:pointer; font-weight:600; font-size:14px; margin-top:6px }
+.prepared pre { white-space:pre-wrap; font-family:var(--body); font-size:13px; color:var(--muted); background:var(--field); border-radius:10px; padding:10px; margin:6px 0 0 }

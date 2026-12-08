@@ -4,6 +4,8 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { attachDatabasePool } from "@neon/functions";
+import { cvFileName, renderCv } from "./lib/pdf";
+import { generateApplication, verifyTruth, type JobInput } from "./lib/tailor";
 
 const ORIGINS = (process.env.APP_ORIGINS ?? "")
   .split(",")
@@ -246,9 +248,12 @@ app.get("/api/jobs", async (c) => {
     db.query(
       `select j.id, j.source, j.source_url, j.title, j.company, j.location, j.work_mode, j.posted_at, j.deadline,
               j.monthly_salary, j.status, j.reject_reasons, j.score, j.score_reasons,
-              f.verdict as feedback_verdict, f.reasons as feedback_reasons, f.note as feedback_note
+              f.verdict as feedback_verdict, f.reasons as feedback_reasons, f.note as feedback_note,
+              a.id as application_id, a.status as application_status, a.error as application_error,
+              a.cover_letter, a.email_subject, a.email_body, a.cv_file_id
        from jobs j
        left join feedback f on f.job_id = j.id and f.user_id = j.user_id
+       left join applications a on a.job_id = j.id and a.user_id = j.user_id
        where j.user_id = $1 and j.status in ('new', 'review', 'shortlisted')
        order by j.score desc nulls last, j.posted_at desc nulls last, j.found_at desc
        limit 60`,
@@ -277,6 +282,106 @@ app.post("/api/feedback", async (c) => {
     ),
   );
   return c.json({ ok: true });
+});
+
+app.post("/api/applications/prepare", async (c) => {
+  const id = c.get("claims").sub;
+  const body = await c.req.json<{ jobId?: string }>().catch(() => null);
+  if (!body?.jobId) return c.json({ error: "Expected a jobId" }, 400);
+
+  const loaded = await withUser(id, async (db) => {
+    const job = await db.query(
+      `select id, title, company, location, work_mode, posted_at, deadline, monthly_salary, description, source_url, apply_email
+       from jobs where id = $1 and user_id = $2 and status in ('new', 'review', 'shortlisted')`,
+      [body.jobId, id],
+    );
+    const prefs = await db.query("select data from preferences where user_id = $1", [id]);
+    return { job: job.rows[0] ?? null, prefs: prefs.rows[0]?.data ?? null };
+  });
+  if (!loaded.job || !loaded.prefs) return c.json({ error: "That job was not found" }, 404);
+
+  const day = (value: unknown) =>
+    value ? (typeof value === "string" ? value.slice(0, 10) : new Date(value as Date).toISOString().slice(0, 10)) : null;
+  const input: JobInput = {
+    id: loaded.job.id,
+    title: loaded.job.title,
+    company: loaded.job.company,
+    location: loaded.job.location,
+    workMode: loaded.job.work_mode,
+    postedAt: day(loaded.job.posted_at),
+    deadline: day(loaded.job.deadline),
+    monthlySalary: loaded.job.monthly_salary,
+    description: loaded.job.description,
+    sourceUrl: loaded.job.source_url,
+    applyEmail: loaded.job.apply_email,
+  };
+
+  let draft;
+  let truth;
+  let pdf: Buffer;
+  try {
+    draft = await generateApplication(input, loaded.prefs);
+    truth = await verifyTruth(draft, input, loaded.prefs);
+    pdf = await renderCv(draft, loaded.prefs);
+  } catch (error) {
+    console.error("prepare failed", error);
+    return c.json({ error: "The AI could not prepare this application. Try again in a minute." }, 502);
+  }
+
+  const fileName = cvFileName(draft.cv.headline);
+  const key = `${id}/tailored/${crypto.randomUUID()}.pdf`;
+  await s3.send(
+    new PutObjectCommand({
+      Bucket: BUCKET,
+      Key: key,
+      Body: pdf,
+      ContentType: "application/pdf",
+      ContentLength: pdf.byteLength,
+    }),
+  );
+
+  const application = await withUser(id, async (db) => {
+    const file = await db.query(
+      `insert into cv_files (user_id, bucket, object_key, file_name, size_bytes, is_current)
+       values ($1, $2, $3, $4, $5, false) returning id`,
+      [id, BUCKET, key, fileName, pdf.byteLength],
+    );
+    const row = await db.query(
+      `insert into applications (user_id, job_id, cv, cv_file_id, cover_letter, email_to, email_subject, email_body, status, error)
+       values ($1, $2, $3::jsonb, $4, $5, $6, $7, $8, 'draft', $9)
+       on conflict (user_id, job_id) do update set
+         cv = excluded.cv, cv_file_id = excluded.cv_file_id, cover_letter = excluded.cover_letter,
+         email_to = excluded.email_to, email_subject = excluded.email_subject, email_body = excluded.email_body,
+         status = 'draft', error = excluded.error, updated_at = now()
+       returning id, status, error, cv_file_id`,
+      [
+        id,
+        input.id,
+        JSON.stringify({ ...draft.cv, truth }),
+        file.rows[0].id,
+        draft.coverLetter,
+        input.applyEmail,
+        draft.emailSubject,
+        draft.emailBody,
+        truth.supported ? null : truth.problems.join(" "),
+      ],
+    );
+    return { ...row.rows[0], file_name: fileName };
+  });
+
+  return c.json({ application: { ...application, cover_letter: draft.coverLetter, email_subject: draft.emailSubject, email_body: draft.emailBody }, truth });
+});
+
+app.get("/api/cv-url/:fileId", async (c) => {
+  const id = c.get("claims").sub;
+  const fileId = c.req.param("fileId");
+  const row = await withUser(id, (db) =>
+    db.query("select bucket, object_key from cv_files where id = $1 and user_id = $2", [fileId, id]),
+  );
+  const file = row.rows[0];
+  if (!file) return c.json({ error: "That file was not found" }, 404);
+  const url = await getSignedUrl(s3, new GetObjectCommand({ Bucket: file.bucket, Key: file.object_key }), { expiresIn: 600 });
+  return c.json({ url });
 });
 
 app.onError((error, c) => {

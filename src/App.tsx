@@ -144,6 +144,7 @@ function Scout() {
   const [loadError, setLoadError] = useState("");
   const [jobs, setJobs] = useState<FoundJob[]>([]);
   const [jobsError, setJobsError] = useState("");
+  const [preparing, setPreparing] = useState<string[]>([]);
   const skipSave = useRef(true);
 
   useEffect(() => {
@@ -237,6 +238,45 @@ function Scout() {
     } catch {
       setJobs(before);
       setJobsError("Your feedback could not be saved. Try again.");
+    }
+  };
+
+  const prepareJob = async (job: FoundJob) => {
+    if (preparing.includes(job.id)) return;
+    setPreparing((all) => [...all, job.id]);
+    setJobsError("");
+    try {
+      const { application, truth } = await api.prepare(job.id);
+      setJobs((all) =>
+        all.map((j) =>
+          j.id === job.id
+            ? {
+                ...j,
+                application_id: application.id,
+                application_status: application.status,
+                application_error: application.error,
+                cover_letter: application.cover_letter,
+                email_subject: application.email_subject,
+                email_body: application.email_body,
+                cv_file_id: application.cv_file_id,
+              }
+            : j,
+        ),
+      );
+      if (!truth.supported) setJobsError("Drafted, but the truth check found things to fix before sending. See the notes under the job.");
+    } catch (e) {
+      setJobsError(e instanceof Error ? e.message : "The application could not be prepared.");
+    } finally {
+      setPreparing((all) => all.filter((id) => id !== job.id));
+    }
+  };
+
+  const openCv = async (fileId: string) => {
+    try {
+      const { url } = await api.cvUrl(fileId);
+      window.open(url, "_blank", "noopener");
+    } catch (e) {
+      setJobsError(e instanceof Error ? e.message : "The CV could not be opened.");
     }
   };
 
@@ -337,6 +377,35 @@ function Scout() {
                             </button>
                           );
                         })}
+                      </div>
+                    )}
+                    <div className="two actions job-actions">
+                      <button type="button" onClick={() => prepareJob(job)} disabled={preparing.includes(job.id)}>
+                        {preparing.includes(job.id) ? "Preparing..." : job.application_id ? "Prepare again" : "Prepare application"}
+                      </button>
+                      {job.cv_file_id && (
+                        <button type="button" onClick={() => openCv(job.cv_file_id as string)}>Download CV</button>
+                      )}
+                    </div>
+                    {job.application_id && (
+                      <div className="prepared">
+                        {job.application_error ? (
+                          <p className="error">Fix before sending: {job.application_error}</p>
+                        ) : (
+                          <p className="ok">Checked against your CV. Ready for your review.</p>
+                        )}
+                        {job.cover_letter && (
+                          <details>
+                            <summary>Cover letter</summary>
+                            <pre>{job.cover_letter}</pre>
+                          </details>
+                        )}
+                        {job.email_subject && (
+                          <details>
+                            <summary>Email: {job.email_subject}</summary>
+                            <pre>{job.email_body}</pre>
+                          </details>
+                        )}
                       </div>
                     )}
                   </div>
