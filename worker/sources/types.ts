@@ -90,3 +90,28 @@ export function titleCompany(title: string): { title: string; company: string } 
   if (hiring) return { title: cleaned, company: hiring[1].trim() };
   return { title: cleaned, company: "" };
 }
+
+const STATES = [
+  "Lagos", "Abuja", "Anambra", "Enugu", "Ogun", "Rivers", "Port Harcourt", "Kano", "Kaduna", "Oyo", "Ibadan",
+  "Delta", "Edo", "Benin", "Kwara", "Ilorin", "Akwa Ibom", "Uyo", "Cross River", "Calabar", "Plateau", "Jos",
+  "Abia", "Imo", "Owerri", "Osun", "Ondo", "Ekiti", "Kogi", "Niger", "Benue", "Borno", "Adamawa", "Bauchi",
+  "Gombe", "Taraba", "Yobe", "Zamfara", "Sokoto", "Kebbi", "Jigawa", "Katsina", "Nasarawa", "Bayelsa", "Ebonyi",
+];
+
+/** The first Nigerian state named in the text, or empty when none is found. */
+export function guessLocation(text: string): string {
+  const lower = text.toLowerCase();
+  for (const state of STATES) {
+    const pattern = new RegExp(`\\b${state.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+    if (pattern.test(lower)) return state;
+  }
+  return "";
+}
+
+export function guessWorkMode(text: string): WorkMode | "Unknown" {
+  const lower = text.toLowerCase();
+  if (/\bremote\b|work from home|fully remote/.test(lower)) return "Remote";
+  if (/\bhybrid\b/.test(lower)) return "Hybrid";
+  if (/\bon-?site\b|in office|in-office/.test(lower)) return "On-site";
+  return "Unknown";
+}

@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "tsx --test test/rules.test.ts",
-    "scout": "tsx worker/run.ts"
+    "scout": "tsx worker/run.ts",
+    "gmail-auth": "tsx worker/gmail-auth.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1186.0",
@@ -17,6 +18,7 @@
     "@neon/env": "^2.1.21",
     "@neon/functions": "^0.11.0",
     "fast-xml-parser": "^5.12.1",
+    "googleapis": "^191.0.0",
     "hono": "^4.13.24",
     "jose": "^6.3.0",
     "pdfjs-dist": "^6.2.0",

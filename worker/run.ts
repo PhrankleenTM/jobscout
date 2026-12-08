@@ -4,6 +4,7 @@ import { Pool } from "pg";
 import { checkJob } from "../src/rules";
 import type { Preferences } from "../src/types";
 import { hotNigerianJobs } from "./sources/hotnigerianjobs";
+import { jobbermanAlerts } from "./sources/jobberman";
 import { myJobMag } from "./sources/myjobmag";
 import { remotive } from "./sources/remotive";
 import type { Source, SourceJob } from "./sources/types";
@@ -14,7 +15,7 @@ try {
   // In CI the values come from the environment instead.
 }
 
-const SOURCES: Source[] = [myJobMag, hotNigerianJobs, remotive];
+const SOURCES: Source[] = [myJobMag, hotNigerianJobs, remotive, jobbermanAlerts];
 
 const clean = (s: string) =>
   s
