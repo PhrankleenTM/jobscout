@@ -5,6 +5,7 @@ import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } fro
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { attachDatabasePool } from "@neon/functions";
 import { cvFileName, renderCv } from "./lib/pdf";
+import { sendMail } from "./lib/mail";
 import { generateApplication, verifyTruth, type JobInput } from "./lib/tailor";
 
 const ORIGINS = (process.env.APP_ORIGINS ?? "")
@@ -454,6 +455,144 @@ app.delete("/api/channels/:channelId", async (c) => {
     db.query("delete from telegram_channels where id = $1 and user_id = $2", [c.req.param("channelId"), id]),
   );
   return c.json({ ok: true });
+});
+
+app.get("/api/applications", async (c) => {
+  const id = c.get("claims").sub;
+  const rows = await withUser(id, (db) =>
+    db.query(
+      `select a.id, a.job_id, a.status, a.error, a.email_to, a.email_subject, a.sent_at, a.approved_at, a.updated_at,
+              j.title, j.company, j.source_url, j.score
+       from applications a join jobs j on j.id = a.job_id and j.user_id = a.user_id
+       where a.user_id = $1
+       order by a.updated_at desc
+       limit 100`,
+      [id],
+    ),
+  );
+  return c.json({ applications: rows.rows });
+});
+
+app.patch("/api/applications/:applicationId", async (c) => {
+  const id = c.get("claims").sub;
+  const body = await c.req.json<{ status?: string }>().catch(() => null);
+  const allowed = ["approved", "skipped", "replied", "interview", "offer", "rejected"];
+  if (!body?.status || !allowed.includes(body.status)) {
+    return c.json({ error: `Expected one of: ${allowed.join(", ")}` }, 400);
+  }
+  const row = await withUser(id, async (db) => {
+    const updated = await db.query(
+      `update applications set status = $3, approved_at = case when $3 = 'approved' then now() else approved_at end, updated_at = now()
+       where id = $1 and user_id = $2 returning id, status, updated_at`,
+      [c.req.param("applicationId"), id, body.status],
+    );
+    return updated.rows[0] ?? null;
+  });
+  if (!row) return c.json({ error: "That application was not found" }, 404);
+  return c.json({ application: row });
+});
+
+app.post("/api/applications/:applicationId/send", async (c) => {
+  const id = c.get("claims").sub;
+  const applicationId = c.req.param("applicationId");
+
+  const loaded = await withUser(id, async (db) => {
+    const row = await db.query(
+      `select a.id, a.status, a.email_to, a.email_subject, a.email_body, a.cv_file_id,
+              j.title, j.company, j.description, j.source_url, j.posted_at, j.deadline,
+              p.data as prefs, s.paused, s.test_mode, s.test_email, s.daily_send_date, s.daily_send_count
+       from applications a
+       join jobs j on j.id = a.job_id and j.user_id = a.user_id
+       join preferences p on p.user_id = a.user_id
+       join settings s on s.user_id = a.user_id
+       where a.id = $1 and a.user_id = $2`,
+      [applicationId, id],
+    );
+    return row.rows[0] ?? null;
+  });
+  if (!loaded) return c.json({ error: "That application was not found" }, 404);
+  if (loaded.status === "sent" || loaded.status === "sending") {
+    return c.json({ error: "This application was already sent or is sending." }, 409);
+  }
+  if (loaded.status !== "approved") return c.json({ error: "Approve the application first." }, 400);
+  if (loaded.paused) return c.json({ error: "Everything is paused. Turn the pause switch off first." }, 423);
+
+  const today = new Date(Date.now() + 3_600_000).toISOString().slice(0, 10);
+  const sentToday = loaded.daily_send_date && String(loaded.daily_send_date).slice(0, 10) === today ? loaded.daily_send_count : 0;
+  if (sentToday >= loaded.prefs.dailyCap) return c.json({ error: `Daily limit of ${loaded.prefs.dailyCap} reached.` }, 429);
+
+  if (loaded.posted_at) {
+    const age = Math.round((Date.parse(today) - Date.parse(String(loaded.posted_at).slice(0, 10))) / 86_400_000);
+    if (age > 14) return c.json({ error: "This job is older than 14 days." }, 410);
+  }
+  if (loaded.deadline && String(loaded.deadline).slice(0, 10) < today) {
+    return c.json({ error: "The deadline has passed." }, 410);
+  }
+  if (/rotic/i.test(loaded.company)) return c.json({ error: "That employer is blocked." }, 403);
+
+  const to = loaded.test_mode ? (loaded.test_email ?? loaded.prefs.email) : loaded.email_to;
+  if (!to) return c.json({ error: "No employer email address was found in this listing." }, 400);
+  if (!loaded.test_mode) {
+    const listing = `${loaded.title} ${loaded.description} ${loaded.source_url}`.toLowerCase();
+    if (!listing.includes(String(loaded.email_to).toLowerCase())) {
+      return c.json({ error: "The employer email does not appear in the listing, so it is not safe to send." }, 400);
+    }
+  }
+
+  const claimed = await withUser(id, async (db) => {
+    const row = await db.query(
+      `update applications set status = 'sending', send_key = gen_random_uuid()::text, updated_at = now()
+       where id = $1 and user_id = $2 and status = 'approved' returning id`,
+      [applicationId, id],
+    );
+    return row.rows[0] ?? null;
+  });
+  if (!claimed) return c.json({ error: "This application changed. Reload and try again." }, 409);
+
+  try {
+    const file = await withUser(id, async (db) => {
+      if (!loaded.cv_file_id) return null;
+      const row = await db.query("select bucket, object_key, file_name from cv_files where id = $1 and user_id = $2", [loaded.cv_file_id, id]);
+      return row.rows[0] ?? null;
+    });
+    let attachment: { fileName: string; content: Buffer } | undefined;
+    if (file) {
+      const object = await s3.send(new GetObjectCommand({ Bucket: file.bucket, Key: file.object_key }));
+      const bytes = await object.Body?.transformToByteArray();
+      if (bytes) attachment = { fileName: file.file_name, content: Buffer.from(bytes) };
+    }
+
+    const sent = await sendMail({
+      from: loaded.prefs.email,
+      to,
+      subject: loaded.email_subject ?? `Application for ${loaded.title}`,
+      body: loaded.email_body ?? "",
+      attachment,
+    });
+
+    await withUser(id, async (db) => {
+      await db.query("update applications set status = 'sent', sent_at = now(), sent_to = $3, error = null, updated_at = now() where id = $1 and user_id = $2", [applicationId, id, to]);
+      await db.query(
+        `update settings set
+           daily_send_date = $2::date,
+           daily_send_count = case when daily_send_date = $2::date then daily_send_count + 1 else 1 end,
+           updated_at = now()
+         where user_id = $1`,
+        [id, today],
+      );
+    });
+    return c.json({ ok: true, to, testMode: Boolean(loaded.test_mode), gmailId: sent.id });
+  } catch (error) {
+    await withUser(id, (db) =>
+      db.query("update applications set status = 'approved', error = $3, updated_at = now() where id = $1 and user_id = $2", [
+        applicationId,
+        id,
+        error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+      ]),
+    );
+    console.error("send failed", error);
+    return c.json({ error: error instanceof Error ? error.message : "The email could not be sent." }, 502);
+  }
 });
 
 app.onError((error, c) => {

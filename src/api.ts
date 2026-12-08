@@ -57,6 +57,22 @@ export interface FoundJob {
   cv_file_id: string | null;
 }
 
+export interface ApplicationSummary {
+  id: string;
+  job_id: string;
+  status: string;
+  error: string | null;
+  email_to: string | null;
+  email_subject: string | null;
+  sent_at: string | null;
+  approved_at: string | null;
+  updated_at: string;
+  title: string;
+  company: string;
+  source_url: string;
+  score: number | null;
+}
+
 export interface Channel {
   id: string;
   username: string;
@@ -208,4 +224,18 @@ export const api = {
     }),
 
   removeChannel: (channelId: string) => request<{ ok: true }>(`/api/channels/${channelId}`, { method: "DELETE" }),
+
+  applications: () => request<{ applications: ApplicationSummary[] }>("/api/applications"),
+
+  setApplicationStatus: (applicationId: string, status: string) =>
+    request<{ application: { id: string; status: string } }>(`/api/applications/${applicationId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ status }),
+    }),
+
+  sendApplication: (applicationId: string) =>
+    request<{ ok: true; to: string; testMode: boolean; gmailId: string }>(`/api/applications/${applicationId}/send`, {
+      method: "POST",
+    }),
 };

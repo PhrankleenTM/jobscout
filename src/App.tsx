@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import AuthScreen from "./AuthScreen";
 import CvUpload from "./CvUpload";
-import { api, EMPTY_PREFS, type Channel, type FoundJob } from "./api";
+import { api, EMPTY_PREFS, type ApplicationSummary, type Channel, type FoundJob } from "./api";
 import { authClient } from "./auth";
 import { checkJob, lagosDate, MAX_AGE_DAYS } from "./rules";
 import { REJECT_REASONS, type Feedback, type Job, type Preferences } from "./types";
 
-const TABS = ["Search", "About me", "Applying", "Feedback"] as const;
+const TABS = ["Search", "About me", "Applying", "Applications", "Feedback"] as const;
 
 const ICONS = {
   Search: "M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm5 12 4.5 4.5",
   "About me": "M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8ZM4.5 20a7.5 7.5 0 0 1 15 0",
   Applying: "M21 3 3 10.5l7 3 3 7L21 3ZM10 13.5 21 3",
+  Applications: "M4 5h16v14H4zM8 9h8M8 13h8M8 17h5",
   Feedback: "M4 5h16v11H9l-5 4V5Zm4 4h8M8 12h5",
   target: "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18Zm0 5a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z",
   pin: "M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11Zm0-13a3 3 0 1 1 0 6 3 3 0 0 1 0-6Z",
@@ -149,6 +150,9 @@ function Scout() {
   const [channelDraft, setChannelDraft] = useState("");
   const [channelBusy, setChannelBusy] = useState(false);
   const [channelError, setChannelError] = useState("");
+  const [apps, setApps] = useState<ApplicationSummary[]>([]);
+  const [appsError, setAppsError] = useState("");
+  const [sending, setSending] = useState<string[]>([]);
   const skipSave = useRef(true);
 
   useEffect(() => {
@@ -195,6 +199,21 @@ function Scout() {
       })
       .catch(() => {
         if (alive) setChannelError("Could not load your Telegram channels.");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .applications()
+      .then((found) => {
+        if (alive) setApps(found.applications);
+      })
+      .catch(() => {
+        if (alive) setAppsError("Could not load your applications.");
       });
     return () => {
       alive = false;
@@ -335,6 +354,44 @@ function Scout() {
     }
   };
 
+  const refreshApps = async () => {
+    try {
+      const found = await api.applications();
+      setApps(found.applications);
+    } catch {
+      setAppsError("Could not load your applications.");
+    }
+  };
+
+  const setAppStatus = async (applicationId: string, status: string) => {
+    setAppsError("");
+    try {
+      await api.setApplicationStatus(applicationId, status);
+      setJobs((all) => all.map((j) => (j.application_id === applicationId ? { ...j, application_status: status } : j)));
+      await refreshApps();
+    } catch (e) {
+      setAppsError(e instanceof Error ? e.message : "That change could not be saved.");
+    }
+  };
+
+  const sendApp = async (job: FoundJob) => {
+    if (!job.application_id || sending.includes(job.application_id)) return;
+    const applicationId = job.application_id;
+    setSending((all) => [...all, applicationId]);
+    setJobsError("");
+    try {
+      const result = await api.sendApplication(applicationId);
+      setJobs((all) => all.map((j) => (j.application_id === applicationId ? { ...j, application_status: "sent" } : j)));
+      setJobsError(`Sent to ${result.to}${result.testMode ? " (test mode, not the employer)" : ""}.`);
+      await refreshApps();
+    } catch (e) {
+      setJobsError(e instanceof Error ? e.message : "The email could not be sent.");
+      await refreshApps();
+    } finally {
+      setSending((all) => all.filter((id) => id !== applicationId));
+    }
+  };
+
   const text = (k: "fullName" | "email" | "phone" | "portfolio" | "github" | "linkedin" | "qualification" | "certifications" | "yearsExperience" | "availability" | "expectedSalary" | "minSalary", label: string, placeholder = "", type = "text") => (
     <label className="field" htmlFor={k}>
       <span className="label">{label}</span>
@@ -461,6 +518,22 @@ function Scout() {
                             <pre>{job.email_body}</pre>
                           </details>
                         )}
+                        <div className="two actions job-actions">
+                          {job.application_status === "draft" && (
+                            <>
+                              <button type="button" className="yes" onClick={() => setAppStatus(job.application_id as string, "approved")}>Approve</button>
+                              <button type="button" className="no" onClick={() => setAppStatus(job.application_id as string, "skipped")}>Skip</button>
+                            </>
+                          )}
+                          {job.application_status === "approved" && (
+                            <button type="button" className="primary" disabled={sending.includes(job.application_id as string)} onClick={() => sendApp(job)}>
+                              {sending.includes(job.application_id as string) ? "Sending..." : "Send application"}
+                            </button>
+                          )}
+                          {job.application_status && !["draft", "approved"].includes(job.application_status) && (
+                            <span className="verdict">{job.application_status}</span>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -589,6 +662,35 @@ function Scout() {
               <Toggle id="auto" checked={false} disabled onChange={() => {}}><b>Auto-send strong matches</b><small>Unlocks after 20 approved applications</small></Toggle>
             </Card>
           </>
+        )}
+
+        {tab === "Applications" && (
+          <Card icon="Applications" title="Applications" sub="Prepared, approved, sent and their outcomes.">
+            {appsError && <p className="error" role="alert">{appsError}</p>}
+            {apps.length === 0 && <p className="hint">Nothing yet. Prepare an application from the Search tab.</p>}
+            {apps.map((app) => (
+              <article className="job-row" key={app.id}>
+                <div>
+                  <b>{app.title}</b>
+                  <p className="hint">
+                    {[app.company, app.email_to, app.sent_at ? new Date(app.sent_at).toLocaleDateString() : null].filter(Boolean).join(" · ")}
+                  </p>
+                  <p className="verdict">{app.status}</p>
+                  {app.error && <p className="error">{app.error}</p>}
+                  {["sent", "replied", "interview", "offer", "rejected"].includes(app.status) && (
+                    <div className="chips">
+                      {(["replied", "interview", "offer", "rejected"] as const).map((outcome) => (
+                        <button type="button" key={outcome} className="chip" aria-pressed={app.status === outcome} onClick={() => setAppStatus(app.id, outcome)}>
+                          {outcome}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <a href={app.source_url} target="_blank" rel="noreferrer">Open</a>
+              </article>
+            ))}
+          </Card>
         )}
 
         {tab === "Feedback" && (

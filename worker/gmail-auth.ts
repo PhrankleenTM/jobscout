@@ -22,7 +22,7 @@ const oauth = new google.auth.OAuth2(clientId, clientSecret, redirectUri);
 const url = oauth.generateAuthUrl({
   access_type: "offline",
   prompt: "consent",
-  scope: ["https://www.googleapis.com/auth/gmail.readonly"],
+  scope: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.send"],
 });
 
 console.log("\nOpen this link in your browser and sign in with the Google account that gets Jobberman alerts:\n");
