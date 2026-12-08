@@ -1,4 +1,4 @@
-// A4 CV renderer: Helvetica, 1.2 cm top margin, centred headings with rules, selectable text.
+﻿// A4 CV renderer: Helvetica, 1.2 cm top margin, centred headings with rules, selectable text.
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import type { Preferences } from "../../../src/types";
 import type { ApplicationDraft } from "./tailor";
@@ -56,11 +56,11 @@ export async function renderCv(draft: ApplicationDraft, prefs: Preferences): Pro
     const indent = opts.indent ?? 0;
     const lines = wrap(text, font, size, maxWidth - indent);
     for (const line of lines) {
-      room(size * 1.45);
+      room(size * 1.5);
       const width = font.widthOfTextAtSize(line, size);
       const x = opts.align === "center" ? SIDE + (maxWidth - width) / 2 : SIDE + indent;
       page.drawText(line, { x, y: y - size, size, font, color: opts.color ?? INK });
-      y -= size * 1.45;
+      y -= size * 1.5;
     }
     y -= opts.gap ?? 0;
   };
@@ -77,8 +77,8 @@ export async function renderCv(draft: ApplicationDraft, prefs: Preferences): Pro
   };
   const bullet = (text: string) => {
     room(16);
-    page.drawText("•", { x: SIDE, y: y - 9.5, size: 9.5, font: regular, color: INK });
-    write(text, regular, 9.5, { indent: 12 });
+    page.drawText("•", { x: SIDE, y: y - 10, size: 10, font: regular, color: INK });
+    write(text, regular, 10, { indent: 12 });
   };
 
   const name = prefs.fullName.toUpperCase();
@@ -92,20 +92,29 @@ export async function renderCv(draft: ApplicationDraft, prefs: Preferences): Pro
 
   if (draft.cv.summary) {
     heading("Profile");
-    write(draft.cv.summary, regular, 9.5);
+    write(draft.cv.summary, regular, 10);
   }
 
   if (draft.cv.skills.length) {
     heading("Skills");
-    write(draft.cv.skills.map(clean).join("  •  "), regular, 9.5);
+    write(draft.cv.skills.map(clean).join("  •  "), regular, 10);
+  }
+
+  if (draft.cv.projects.length) {
+    heading("Key Projects");
+    for (const project of draft.cv.projects) {
+      room(16);
+      page.drawText("•", { x: SIDE, y: y - 10, size: 10, font: regular, color: INK });
+      write(`${clean(project.name)}: ${clean(project.detail)}`, regular, 10, { indent: 12 });
+    }
   }
 
   if (draft.cv.experience.length) {
     heading("Experience");
     for (const item of draft.cv.experience) {
       room(34);
-      write(item.title, bold, 10, { gap: 0 });
-      write([item.employer, item.dates].filter(Boolean).join("  |  "), italic, 9, { gap: 2 });
+      write(item.title, bold, 10.5, { gap: 0 });
+      write([item.employer, item.dates].filter(Boolean).join("  |  "), italic, 9.5, { gap: 2 });
       for (const point of item.bullets) bullet(point);
       y -= 4;
     }
@@ -115,14 +124,19 @@ export async function renderCv(draft: ApplicationDraft, prefs: Preferences): Pro
     heading("Education");
     for (const item of draft.cv.education) {
       room(24);
-      write(item.qualification, bold, 10, { gap: 0 });
-      write([item.school, item.dates].filter(Boolean).join("  |  "), regular, 9, { gap: 4 });
+      write(item.qualification, bold, 10.5, { gap: 0 });
+      write([item.school, item.dates].filter(Boolean).join("  |  "), regular, 9.5, { gap: 4 });
     }
   }
 
   if (draft.cv.certifications.length) {
     heading("Certifications");
-    write(draft.cv.certifications.map(clean).join("  •  "), regular, 9.5);
+    write(draft.cv.certifications.map(clean).join("  •  "), regular, 10);
+  }
+
+  if (draft.cv.languages.length) {
+    heading("Languages");
+    write(draft.cv.languages.map(clean).join("  •  "), regular, 10);
   }
 
   return Buffer.from(await doc.save());

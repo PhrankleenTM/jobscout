@@ -9,3 +9,5 @@ dist/
 
 .vercel
 out/
+cv_sample/
+samples/

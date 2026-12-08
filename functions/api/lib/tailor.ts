@@ -21,9 +21,11 @@ export interface TailoredCv {
   headline: string;
   summary: string;
   skills: string[];
+  projects: { name: string; detail: string }[];
   experience: { employer: string; title: string; dates: string; bullets: string[] }[];
   education: { school: string; qualification: string; dates: string }[];
   certifications: string[];
+  languages: string[];
 }
 
 export interface ApplicationDraft {
@@ -101,9 +103,11 @@ Rules for this kind:
 
 TASK
 Write a tailored CV, a cover letter and an application email, using only the facts above.
-- Keep the same employers, dates and qualifications. Reorder and select what is relevant.
-- Bullets may rephrase the base CV, but must not add a skill, tool or result that is not there.
-- Keep the summary to 2 sentences and the skills to at most 8 items.
+- Include every section that exists in the base CV: summary, skills, projects, experience, education and languages.
+- Include every employer and every project from the base CV. You may reorder them and change emphasis, but never drop one.
+- Certifications: include TRCN and IELTS for teaching or English roles. Otherwise include a certificate only when the advert asks for it, and return an empty list when none apply.
+- Keep the same employers, dates and qualifications. Bullets may rephrase the base CV, but must not add a skill, tool or result that is not there.
+- The summary is 2 to 3 sentences. Keep at most 12 skills and at most 5 bullets per role.
 - The cover letter: 3 short paragraphs, 120 to 180 words, warm and direct.
 - The email: a subject line and a short body, 60 to 120 words, ready to paste.
 
@@ -113,9 +117,11 @@ Return JSON:
     "headline": string,
     "summary": string,
     "skills": string[],
+    "projects": [{"name": string, "detail": string}],
     "experience": [{"employer": string, "title": string, "dates": string, "bullets": string[]}],
     "education": [{"school": string, "qualification": string, "dates": string}],
-    "certifications": string[]
+    "certifications": string[],
+    "languages": string[]
   },
   "coverLetter": string,
   "emailSubject": string,
@@ -134,7 +140,11 @@ export async function generateApplication(
     cv: {
       headline: String(raw.cv?.headline ?? ""),
       summary: String(raw.cv?.summary ?? ""),
-      skills: (raw.cv?.skills ?? []).filter((s) => typeof s === "string").slice(0, 8),
+      skills: (raw.cv?.skills ?? []).filter((s) => typeof s === "string").slice(0, 12),
+      projects: (raw.cv?.projects ?? [])
+        .filter((p) => p && typeof p.name === "string")
+        .map((p) => ({ name: String(p.name), detail: String(p.detail ?? "") }))
+        .slice(0, 8),
       experience: (raw.cv?.experience ?? []).filter((e) => e && typeof e.employer === "string").map((e) => ({
         employer: String(e.employer),
         title: String(e.title ?? ""),
@@ -147,6 +157,7 @@ export async function generateApplication(
         dates: String(e.dates ?? ""),
       })),
       certifications: (raw.cv?.certifications ?? []).filter((s) => typeof s === "string"),
+      languages: (raw.cv?.languages ?? []).filter((s) => typeof s === "string"),
     },
     coverLetter: String(raw.coverLetter ?? ""),
     emailSubject: String(raw.emailSubject ?? ""),
@@ -192,6 +203,12 @@ export function hardCheck(draft: ApplicationDraft, prefs: Preferences): string[]
   for (const item of draft.cv.education) {
     const school = normalise(item.school);
     if (school && !allowedFacts.includes(school)) problems.push(`School not in your CV: ${item.school}`);
+  }
+  for (const project of draft.cv.projects) {
+    if (project.name && !base.includes(normalise(project.name))) problems.push(`Project not in your base CV: ${project.name}`);
+  }
+  for (const language of draft.cv.languages) {
+    if (!allowedFacts.includes(normalise(language))) problems.push(`Language not in your CV: ${language}`);
   }
   for (const cert of draft.cv.certifications) {
     if (!allowedFacts.includes(normalise(cert))) problems.push(`Certificate not in your records: ${cert}`);

@@ -59,16 +59,20 @@ for (const job of jobs.rows) {
     applyEmail: job.apply_email,
   };
 
-  const draft = await generateApplication(input, prefs);
-  const truth = await verifyTruth(draft, input, prefs);
-  const pdf = await renderCv(draft, prefs);
-  const base = path.join("out", `${String(index).padStart(2, "0")}-${job.id.slice(0, 8)}`);
-  fs.writeFileSync(`${base}.pdf`, pdf);
-  fs.writeFileSync(`${base}.json`, JSON.stringify({ job: input, draft, truth }, null, 2));
+  try {
+    const draft = await generateApplication(input, prefs);
+    const truth = await verifyTruth(draft, input, prefs);
+    const pdf = await renderCv(draft, prefs);
+    const base = path.join("out", `${String(index).padStart(2, "0")}-${job.id.slice(0, 8)}`);
+    fs.writeFileSync(`${base}.pdf`, pdf);
+    fs.writeFileSync(`${base}.json`, JSON.stringify({ job: input, draft, truth }, null, 2));
 
-  console.log(`\n${index}. ${job.title} at ${job.company} (score ${job.score ?? "none"})`);
-  console.log(`   CV: ${cvFileName(draft.cv.headline)}`);
-  console.log(`   Truth check: ${truth.supported ? "supported" : `${truth.problems.length} problem(s)`}`);
-  for (const problem of truth.problems) console.log(`   - ${problem}`);
+    console.log(`\n${index}. ${job.title} at ${job.company} (score ${job.score ?? "none"})`);
+    console.log(`   CV: ${cvFileName(draft.cv.headline)}`);
+    console.log(`   Truth check: ${truth.supported ? "supported" : `${truth.problems.length} problem(s)`}`);
+    for (const problem of truth.problems) console.log(`   - ${problem}`);
+  } catch (error) {
+    console.log(`\n${index}. ${job.title}: failed, ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 console.log(`\nWrote ${index} application(s) to out/.`);
