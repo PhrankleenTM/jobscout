@@ -596,7 +596,7 @@ app.post("/api/applications/:applicationId/send", async (c) => {
     const sent = await sendMail({
       from: loaded.prefs.email,
       to,
-      subject: loaded.email_subject ?? `Application for ${loaded.title}`,
+      subject: loaded.test_mode ? `[TEST] ${loaded.email_subject ?? `Application for ${loaded.title}`}` : (loaded.email_subject ?? `Application for ${loaded.title}`),
       body: loaded.email_body ?? "",
       attachment,
     });

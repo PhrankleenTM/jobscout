@@ -110,6 +110,7 @@ Write a tailored CV, a cover letter and an application email, using only the fac
 - The summary is 2 to 3 sentences. Keep at most 12 skills and at most 5 bullets per role.
 - The cover letter: 3 short paragraphs, 120 to 180 words, warm and direct.
 - The email: a subject line and a short body, 60 to 120 words, ready to paste.
+- Never mention expected pay, salary expectations or notice period in the cover letter or email, unless the advert explicitly asks for them. Never sound entitled: no demands, no "I expect", just interest and what you can do.
 
 Return JSON:
 {

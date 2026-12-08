@@ -105,7 +105,7 @@ try {
         await sendMail({
           from: gate.prefs.email,
           to,
-          subject: draft.emailSubject,
+          subject: gate.settings.test_mode ? `[TEST] ${draft.emailSubject}` : draft.emailSubject,
           body: draft.emailBody,
           attachment: { fileName: `Franklyn Eziofor CV ${draft.cv.headline || "Role"}.pdf`, content: pdf },
         });
