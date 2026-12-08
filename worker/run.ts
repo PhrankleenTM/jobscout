@@ -11,6 +11,7 @@ import { indeedAlerts } from "./sources/indeed";
 import { jobbermanAlerts } from "./sources/jobberman";
 import { myJobMag } from "./sources/myjobmag";
 import { remotive } from "./sources/remotive";
+import { telegramChannels } from "./sources/telegram";
 import type { Source, SourceJob } from "./sources/types";
 
 try {
@@ -19,7 +20,7 @@ try {
   // In CI the values come from the environment instead.
 }
 
-const SOURCES: Source[] = [myJobMag, hotNigerianJobs, remotive, jobbermanAlerts, indeedAlerts];
+const SOURCES: Source[] = [myJobMag, hotNigerianJobs, remotive, jobbermanAlerts, indeedAlerts, telegramChannels];
 
 const clean = (s: string) =>
   s
@@ -34,7 +35,7 @@ const EMAIL = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i;
 export function fingerprint(job: SourceJob): string {
   const company = clean(job.company);
   const known = company && company !== "unknown employer";
-  const base = known ? `${clean(job.title)}|${company}` : `${clean(job.title)}|${job.sourceUrl}`;
+  const base = known ? `${clean(job.title)}|${company}` : `${clean(job.title)}|${clean(job.description).slice(0, 160)}`;
   return createHash("sha256").update(base).digest("hex");
 }
 
@@ -85,8 +86,21 @@ async function main() {
       const prefsRow = await db.query("select data from preferences where user_id = $1", [userId]);
       const prefs = (prefsRow.rows[0]?.data ?? {}) as Preferences;
 
-      const chosen = prefs.sources?.length ? SOURCES.filter((s) => prefs.sources.includes(s.name)) : SOURCES;
-      const settled = await Promise.allSettled(chosen.map((source) => source.fetchJobs()));
+      const channels = await db.query(
+        "select username from telegram_channels where user_id = $1 and enabled order by added_at",
+        [userId],
+      );
+      const telegramList = channels.rows.map((row) => row.username as string);
+      const context = { telegramChannels: telegramList, roles: prefs.roles };
+
+      const chosen = SOURCES.filter((source) =>
+        source.name === "Telegram channels"
+          ? telegramList.length > 0
+          : prefs.sources?.length
+            ? prefs.sources.includes(source.name)
+            : true,
+      );
+      const settled = await Promise.allSettled(chosen.map((source) => source.fetchJobs(context)));
 
       const jobs: SourceJob[] = [];
       const seen = new Set<string>();

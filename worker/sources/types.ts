@@ -14,9 +14,14 @@ export interface SourceJob {
   monthlySalary: number | null;
 }
 
+export interface SourceContext {
+  telegramChannels?: string[];
+  roles?: string[];
+}
+
 export interface Source {
   name: string;
-  fetchJobs: () => Promise<SourceJob[]>;
+  fetchJobs: (context: SourceContext) => Promise<SourceJob[]>;
 }
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];

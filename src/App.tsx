@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import AuthScreen from "./AuthScreen";
 import CvUpload from "./CvUpload";
-import { api, EMPTY_PREFS, type FoundJob } from "./api";
+import { api, EMPTY_PREFS, type Channel, type FoundJob } from "./api";
 import { authClient } from "./auth";
 import { checkJob, lagosDate, MAX_AGE_DAYS } from "./rules";
 import { REJECT_REASONS, type Feedback, type Job, type Preferences } from "./types";
@@ -145,6 +145,10 @@ function Scout() {
   const [jobs, setJobs] = useState<FoundJob[]>([]);
   const [jobsError, setJobsError] = useState("");
   const [preparing, setPreparing] = useState<string[]>([]);
+  const [channels, setChannels] = useState<Channel[]>([]);
+  const [channelDraft, setChannelDraft] = useState("");
+  const [channelBusy, setChannelBusy] = useState(false);
+  const [channelError, setChannelError] = useState("");
   const skipSave = useRef(true);
 
   useEffect(() => {
@@ -176,6 +180,21 @@ function Scout() {
       })
       .catch((e: unknown) => {
         if (alive) setJobsError(e instanceof Error ? e.message : "Could not load your job list.");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .channels()
+      .then((found) => {
+        if (alive) setChannels(found.channels);
+      })
+      .catch(() => {
+        if (alive) setChannelError("Could not load your Telegram channels.");
       });
     return () => {
       alive = false;
@@ -277,6 +296,42 @@ function Scout() {
       window.open(url, "_blank", "noopener");
     } catch (e) {
       setJobsError(e instanceof Error ? e.message : "The CV could not be opened.");
+    }
+  };
+
+  const addChannel = async () => {
+    if (!channelDraft.trim() || channelBusy) return;
+    setChannelBusy(true);
+    setChannelError("");
+    try {
+      const { channel } = await api.addChannel(channelDraft.trim());
+      setChannels((all) => [...all.filter((c) => c.id !== channel.id), channel]);
+      setChannelDraft("");
+    } catch (e) {
+      setChannelError(e instanceof Error ? e.message : "That channel could not be added.");
+    } finally {
+      setChannelBusy(false);
+    }
+  };
+
+  const toggleChannel = async (channel: Channel, enabled: boolean) => {
+    setChannels((all) => all.map((c) => (c.id === channel.id ? { ...c, enabled } : c)));
+    try {
+      await api.toggleChannel(channel.id, enabled);
+    } catch {
+      setChannels((all) => all.map((c) => (c.id === channel.id ? { ...c, enabled: channel.enabled } : c)));
+      setChannelError("That change could not be saved.");
+    }
+  };
+
+  const removeChannel = async (channel: Channel) => {
+    const before = channels;
+    setChannels((all) => all.filter((c) => c.id !== channel.id));
+    try {
+      await api.removeChannel(channel.id);
+    } catch {
+      setChannels(before);
+      setChannelError("That channel could not be removed.");
     }
   };
 
@@ -493,6 +548,40 @@ function Scout() {
                   </Toggle>
                 ))}
               </div>
+              <Field label="Telegram channels" hint="Paste a public channel link. The scout reads every enabled channel each day.">
+                <div className="add">
+                  <input
+                    id="telegram-channel"
+                    aria-label="Telegram channel link"
+                    placeholder="https://t.me/jobsregion"
+                    value={channelDraft}
+                    onChange={(e) => setChannelDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addChannel();
+                      }
+                    }}
+                  />
+                  <button type="button" onClick={addChannel} disabled={channelBusy}>
+                    {channelBusy ? "Checking..." : "Add"}
+                  </button>
+                </div>
+                {channelError && <p className="error" role="alert">{channelError}</p>}
+                {channels.length > 0 && (
+                  <div className="list">
+                    {channels.map((channel) => (
+                      <div className="channel-row" key={channel.id}>
+                        <Toggle id={`tg-${channel.id}`} checked={channel.enabled} onChange={(on) => toggleChannel(channel, on)}>
+                          <b>@{channel.username}</b>
+                          <small>{channel.title ?? "Public channel"}</small>
+                        </Toggle>
+                        <button type="button" className="link" onClick={() => removeChannel(channel)}>Remove</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Field>
             </Card>
             <Card icon="Applying" title="Sending">
               <Slider id="score" label="Minimum match score" shown={`${prefs.minScore}`} min={40} max={95} step={5} value={prefs.minScore} onChange={(v) => set("minScore", v)} />

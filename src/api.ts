@@ -57,6 +57,14 @@ export interface FoundJob {
   cv_file_id: string | null;
 }
 
+export interface Channel {
+  id: string;
+  username: string;
+  title: string | null;
+  enabled: boolean;
+  added_at: string;
+}
+
 export interface PreparedApplication {
   id: string;
   status: string;
@@ -182,4 +190,22 @@ export const api = {
     ),
 
   cvUrl: (fileId: string) => request<{ url: string }>(`/api/cv-url/${fileId}`),
+
+  channels: () => request<{ channels: Channel[] }>("/api/channels"),
+
+  addChannel: (url: string) =>
+    request<{ channel: Channel }>("/api/channels", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url }),
+    }),
+
+  toggleChannel: (channelId: string, enabled: boolean) =>
+    request<{ channel: Channel }>(`/api/channels/${channelId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    }),
+
+  removeChannel: (channelId: string) => request<{ ok: true }>(`/api/channels/${channelId}`, { method: "DELETE" }),
 };

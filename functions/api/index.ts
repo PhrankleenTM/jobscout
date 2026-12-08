@@ -384,6 +384,78 @@ app.get("/api/cv-url/:fileId", async (c) => {
   return c.json({ url });
 });
 
+app.get("/api/channels", async (c) => {
+  const id = c.get("claims").sub;
+  const rows = await withUser(id, (db) =>
+    db.query("select id, username, title, enabled, added_at from telegram_channels where user_id = $1 order by added_at", [id]),
+  );
+  return c.json({ channels: rows.rows });
+});
+
+app.post("/api/channels", async (c) => {
+  const id = c.get("claims").sub;
+  const body = await c.req.json<{ url?: string }>().catch(() => null);
+  const raw = (body?.url ?? "").trim();
+  const username = raw
+    .replace(/^https?:\/\//i, "")
+    .replace(/^(www\.)?t\.me\//i, "")
+    .replace(/^s\//i, "")
+    .split(/[/?#]/)[0]
+    .trim();
+  if (!/^[A-Za-z0-9_]{4,64}$/.test(username)) {
+    return c.json({ error: "Paste a public channel link like https://t.me/jobsregion" }, 400);
+  }
+
+  let title: string | null = null;
+  try {
+    const res = await fetch(`https://t.me/s/${encodeURIComponent(username)}`, {
+      headers: { "user-agent": "Mozilla/5.0 (compatible; JobScout/0.1; personal job search)" },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) return c.json({ error: "That channel is not public, or it does not exist." }, 400);
+    const html = await res.text();
+    const meta = html.match(/<meta property="og:title" content="([^"]*)"/i)?.[1];
+    const header = html.match(/tgme_channel_info_header_title[^>]*>([\s\S]*?)<\/span>/i)?.[1];
+    title = (meta ?? header ?? "").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").trim() || null;
+  } catch {
+    return c.json({ error: "Telegram could not be reached. Try again." }, 502);
+  }
+
+  const row = await withUser(id, async (db) => {
+    const inserted = await db.query(
+      `insert into telegram_channels (user_id, username, title) values ($1, $2, $3)
+       on conflict (user_id, username) do update set enabled = true, title = coalesce(excluded.title, telegram_channels.title)
+       returning id, username, title, enabled, added_at`,
+      [id, username, title],
+    );
+    return inserted.rows[0];
+  });
+  return c.json({ channel: row });
+});
+
+app.patch("/api/channels/:channelId", async (c) => {
+  const id = c.get("claims").sub;
+  const body = await c.req.json<{ enabled?: boolean }>().catch(() => null);
+  if (typeof body?.enabled !== "boolean") return c.json({ error: "Expected enabled true or false" }, 400);
+  const row = await withUser(id, async (db) => {
+    const updated = await db.query(
+      "update telegram_channels set enabled = $3 where id = $1 and user_id = $2 returning id, username, title, enabled",
+      [c.req.param("channelId"), id, body.enabled],
+    );
+    return updated.rows[0] ?? null;
+  });
+  if (!row) return c.json({ error: "That channel was not found" }, 404);
+  return c.json({ channel: row });
+});
+
+app.delete("/api/channels/:channelId", async (c) => {
+  const id = c.get("claims").sub;
+  await withUser(id, (db) =>
+    db.query("delete from telegram_channels where id = $1 and user_id = $2", [c.req.param("channelId"), id]),
+  );
+  return c.json({ ok: true });
+});
+
 app.onError((error, c) => {
   console.error(error);
   return c.json({ error: "Something went wrong" }, 500);
