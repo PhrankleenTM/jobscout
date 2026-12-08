@@ -275,6 +275,7 @@ app.get("/api/jobs", async (c) => {
        left join feedback f on f.job_id = j.id and f.user_id = j.user_id
        left join applications a on a.job_id = j.id and a.user_id = j.user_id
        where j.user_id = $1 and j.status in ('new', 'review', 'shortlisted')
+         and (j.posted_at is null or j.posted_at >= current_date - 14)
        order by j.score desc nulls last, j.posted_at desc nulls last, j.found_at desc
        limit 60`,
       [id],
@@ -319,6 +320,12 @@ app.post("/api/applications/prepare", async (c) => {
     return { job: job.rows[0] ?? null, prefs: prefs.rows[0]?.data ?? null };
   });
   if (!loaded.job || !loaded.prefs) return c.json({ error: "That job was not found" }, 404);
+
+  if (loaded.job.posted_at) {
+    const posted = String(loaded.job.posted_at).slice(0, 10);
+    const cutoff = new Date(Date.now() + 3_600_000 - 14 * 86_400_000).toISOString().slice(0, 10);
+    if (posted < cutoff) return c.json({ error: "This job is older than 14 days, so it cannot be applied to." }, 410);
+  }
 
   const day = (value: unknown) =>
     value ? (typeof value === "string" ? value.slice(0, 10) : new Date(value as Date).toISOString().slice(0, 10)) : null;
