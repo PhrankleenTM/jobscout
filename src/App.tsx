@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import AuthScreen from "./AuthScreen";
 import CvUpload from "./CvUpload";
-import { api, EMPTY_PREFS, type ApplicationSummary, type Channel, type FoundJob } from "./api";
+import { api, EMPTY_PREFS, type ApplicationSummary, type Channel, type FoundJob, type Settings } from "./api";
 import { authClient } from "./auth";
 import { checkJob, lagosDate, MAX_AGE_DAYS } from "./rules";
 import { REJECT_REASONS, type Feedback, type Job, type Preferences } from "./types";
@@ -153,6 +153,7 @@ function Scout() {
   const [apps, setApps] = useState<ApplicationSummary[]>([]);
   const [appsError, setAppsError] = useState("");
   const [sending, setSending] = useState<string[]>([]);
+  const [settings, setSettings] = useState<Settings | null>(null);
   const skipSave = useRef(true);
 
   useEffect(() => {
@@ -163,6 +164,7 @@ function Scout() {
         if (!alive) return;
         skipSave.current = true;
         setPrefs(state.preferences ?? EMPTY_PREFS);
+        setSettings(state.settings);
         setSaved("saved");
       })
       .catch((e: unknown) => {
@@ -351,6 +353,19 @@ function Scout() {
     } catch {
       setChannels(before);
       setChannelError("That channel could not be removed.");
+    }
+  };
+
+  const updateSetting = async (patch: Partial<Pick<Settings, "paused" | "test_mode" | "test_email" | "auto_send_enabled">>) => {
+    if (!settings) return;
+    const before = settings;
+    setSettings({ ...settings, ...patch });
+    try {
+      const result = await api.updateSettings(patch);
+      setSettings(result.settings);
+    } catch {
+      setSettings(before);
+      setJobsError("That setting could not be saved.");
     }
   };
 
@@ -657,6 +672,28 @@ function Scout() {
               </Field>
             </Card>
             <Card icon="Applying" title="Sending">
+              {settings && (
+                <>
+                  <Toggle id="pause" checked={settings.paused} onChange={(v) => updateSetting({ paused: v })}>
+                    <b>Pause everything</b><small>Stops all sending at once</small>
+                  </Toggle>
+                  <Toggle id="testmode" checked={settings.test_mode} onChange={(v) => updateSetting({ test_mode: v })}>
+                    <b>Test mode</b><small>Sends only to your own address, never the employer</small>
+                  </Toggle>
+                  {settings.test_mode && (
+                    <label className="field" htmlFor="test-email">
+                      <span className="label">Test address</span>
+                      <input
+                        id="test-email"
+                        type="email"
+                        value={settings.test_email ?? ""}
+                        onChange={(e) => setSettings((s) => (s ? { ...s, test_email: e.target.value } : s))}
+                        onBlur={(e) => updateSetting({ test_email: e.target.value })}
+                      />
+                    </label>
+                  )}
+                </>
+              )}
               <Slider id="score" label="Minimum match score" shown={`${prefs.minScore}`} min={40} max={95} step={5} value={prefs.minScore} onChange={(v) => set("minScore", v)} />
               <Slider id="cap" label="Daily limit" shown={`${prefs.dailyCap} a day`} min={1} max={20} value={prefs.dailyCap} onChange={(v) => set("dailyCap", v)} />
               <Toggle id="auto" checked={false} disabled onChange={() => {}}><b>Auto-send strong matches</b><small>Unlocks after 20 approved applications</small></Toggle>
