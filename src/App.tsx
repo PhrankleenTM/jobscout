@@ -238,6 +238,32 @@ function Scout() {
     return () => clearTimeout(timer);
   }, [prefs]);
 
+  // Keep server state fresh: a Telegram approval or another device shows up here within seconds.
+  useEffect(() => {
+    let busy = false;
+    const tick = async () => {
+      if (busy || document.visibilityState !== "visible") return;
+      busy = true;
+      try {
+        const [foundJobs, foundApps] = await Promise.all([api.jobs(), api.applications()]);
+        setJobs(foundJobs.jobs);
+        setApps(foundApps.applications);
+      } catch {
+        // A background refresh never replaces what is already on screen with an error.
+      } finally {
+        busy = false;
+      }
+    };
+    const timer = window.setInterval(tick, 10_000);
+    window.addEventListener("focus", tick);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", tick);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, []);
+
   const set = <K extends keyof Preferences>(k: K, v: Preferences[K]) => setPrefs((p) => (p ? { ...p, [k]: v } : p));
 
   if (!prefs) {
