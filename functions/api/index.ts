@@ -6,6 +6,7 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { attachDatabasePool } from "@neon/functions";
 import { cvFileName, renderCv } from "./lib/pdf";
 import { sendMail } from "./lib/mail";
+import { answerCallback, editTelegram, sendTelegram, telegramConfigured } from "./lib/telegram";
 import { generateApplication, verifyTruth, type JobInput } from "./lib/tailor";
 
 const ORIGINS = (process.env.APP_ORIGINS ?? "")
@@ -61,6 +62,7 @@ async function authenticate(header: string | undefined): Promise<Claims | null> 
 }
 
 app.use("/api/*", async (c, next) => {
+  if (c.req.path === "/api/telegram/webhook") return next();
   const claims = await authenticate(c.req.header("authorization"));
   if (!claims) return c.json({ error: "Unauthorized" }, 401);
   c.set("claims", claims);
@@ -370,6 +372,18 @@ app.post("/api/applications/prepare", async (c) => {
     return { ...row.rows[0], file_name: fileName };
   });
 
+  if (telegramConfigured()) {
+    await sendTelegram(
+      `New application ready: ${input.title} at ${input.company}.\nScore ${loaded.job.score ?? "not scored"}. Approve or skip?`,
+      [
+        [
+          { text: "Approve", data: `approve:${application.id}` },
+          { text: "Skip", data: `skip:${application.id}` },
+        ],
+      ],
+    ).catch((error) => console.warn("telegram notify failed", error));
+  }
+
   return c.json({ application: { ...application, cover_letter: draft.coverLetter, email_subject: draft.emailSubject, email_body: draft.emailBody }, truth });
 });
 
@@ -593,6 +607,55 @@ app.post("/api/applications/:applicationId/send", async (c) => {
     console.error("send failed", error);
     return c.json({ error: error instanceof Error ? error.message : "The email could not be sent." }, 502);
   }
+});
+
+interface TelegramUpdate {
+  callback_query?: {
+    id: string;
+    data?: string;
+    message?: { chat?: { id?: number }; message_id?: number; text?: string };
+  };
+  message?: { chat?: { id?: number } };
+}
+
+app.post("/api/telegram/webhook", async (c) => {
+  if (!telegramConfigured()) return c.json({ ok: false }, 503);
+  const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
+  if (!secret || c.req.header("x-telegram-bot-api-secret-token") !== secret) return c.json({ ok: false }, 401);
+
+  const update = await c.req.json<TelegramUpdate>().catch(() => null);
+  if (!update) return c.json({ ok: true });
+  const chatId = String(update.callback_query?.message?.chat?.id ?? update.message?.chat?.id ?? "");
+  if (chatId !== String(process.env.TELEGRAM_CHAT_ID)) return c.json({ ok: true });
+
+  const userId = process.env.SCOUT_USER_ID;
+  if (!userId) return c.json({ ok: false }, 503);
+
+  if (update.callback_query) {
+    const [action, applicationId] = String(update.callback_query.data ?? "").split(":");
+    if ((action === "approve" || action === "skip") && applicationId) {
+      const status = action === "approve" ? "approved" : "skipped";
+      const row = await withUser(userId, async (db) => {
+        const updated = await db.query(
+          `update applications set status = $3, approved_at = case when $3 = 'approved' then now() else approved_at end, updated_at = now()
+           where id = $1 and user_id = $2 returning id`,
+          [applicationId, userId, status],
+        );
+        return updated.rows[0] ?? null;
+      });
+      await answerCallback(update.callback_query.id, row ? (status === "approved" ? "Approved" : "Skipped") : "Not found").catch(() => {});
+      const original = String(update.callback_query.message?.text ?? "Application");
+      if (update.callback_query.message?.message_id) {
+        await editTelegram(chatId, update.callback_query.message.message_id, `${original}\n\n${row ? status : "not found"}`).catch(() => {});
+      }
+    } else {
+      await answerCallback(update.callback_query.id, "Unknown action").catch(() => {});
+    }
+    return c.json({ ok: true });
+  }
+
+  if (update.message) await sendTelegram("Job Scout is connected. I will send application approvals here.").catch(() => {});
+  return c.json({ ok: true });
 });
 
 app.onError((error, c) => {
