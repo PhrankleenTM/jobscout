@@ -103,25 +103,61 @@ export async function fillApplicationForm(input: {
   const result: FillResult = { status: "filled", url: input.url, filled: [], skipped: [], submitted: false };
   try {
     await page.goto(input.url, { waitUntil: "domcontentloaded", timeout: 45_000 });
-    const html = await page.content();
-    const body = await page.locator("body").innerText().catch(() => "");
+    let work = page;
 
-    const captcha =
-      /recaptcha|hcaptcha|cf-turnstile|g-recaptcha|are you (a )?human|verify you are human/i.test(html) ||
-      (await page.locator('iframe[src*="captcha"], iframe[title*="captcha" i]').count()) > 0;
-    const password = await page.locator('input[type="password"]:visible').count();
-    if (captcha) {
+    const checkPage = async () => {
+      const html = await work.content();
+      const body = await work.locator("body").innerText().catch(() => "");
+      const captcha =
+        /recaptcha|hcaptcha|cf-turnstile|g-recaptcha|are you (a )?human|verify you are human/i.test(html) ||
+        (await work.locator('iframe[src*="captcha"], iframe[title*="captcha" i]').count()) > 0;
+      const password = await work.locator('input[type="password"]:visible').count();
+      if (captcha) return "The page has a CAPTCHA. I will not bypass it.";
+      if (password > 0 || /sign in to (apply|continue)|log ?in to (apply|continue)/i.test(body)) {
+        return "The page wants a login. I will not bypass it.";
+      }
+      return null;
+    };
+
+    let obstacle = await checkPage();
+    if (obstacle) {
       result.status = "blocked";
-      result.reason = "The page has a CAPTCHA. I will not bypass it.";
+      result.reason = obstacle;
       return result;
     }
-    if (password > 0 || /sign in to (apply|continue)|log ?in to (apply|continue)/i.test(body)) {
-      result.status = "blocked";
-      result.reason = "The page wants a login. I will not bypass it.";
-      return result;
+
+    const usableFields = async () => {
+      const all = work.locator("input, textarea, select");
+      let n = 0;
+      for (let i = 0; i < (await all.count()); i++) {
+        const f = all.nth(i);
+        const type = (await f.getAttribute("type"))?.toLowerCase();
+        if (await f.isVisible().catch(() => false) && !["hidden", "submit", "button", "checkbox", "radio", "search"].includes(type ?? "")) n++;
+      }
+      return n;
+    };
+
+    // Listings often have an Apply button before the actual form.
+    if ((await usableFields()) === 0) {
+      const apply = work.getByRole("link", { name: /^apply( now| for this job| online)?$/i }).or(
+        work.getByRole("button", { name: /^apply( now| for this job| online)?$/i }),
+      ).first();
+      if ((await apply.count()) > 0) {
+        const popupPromise = work.context().waitForEvent("page", { timeout: 2500 }).catch(() => null);
+        await apply.click().catch(() => {});
+        const popup = await popupPromise;
+        work = popup ?? work;
+        await work.waitForLoadState("domcontentloaded").catch(() => {});
+        obstacle = await checkPage();
+        if (obstacle) {
+          result.status = "blocked";
+          result.reason = obstacle;
+          return result;
+        }
+      }
     }
 
-    const fields = page.locator("input, textarea, select");
+    const fields = work.locator("input, textarea, select");
     const count = await fields.count();
     for (let i = 0; i < count; i++) {
       const field = fields.nth(i);
@@ -162,14 +198,14 @@ export async function fillApplicationForm(input: {
     }
 
     if (input.allowSubmit) {
-      const submit = page.locator('button[type="submit"], input[type="submit"]').first();
+      const submit = work.locator('button[type="submit"], input[type="submit"]').first();
       if ((await submit.count()) > 0) {
         await submit.click();
-        await page.waitForLoadState("domcontentloaded");
+        await work.waitForLoadState("domcontentloaded");
         result.submitted = true;
       }
     }
-    result.pageText = (await page.locator("body").innerText().catch(() => "")).slice(0, 500);
+    result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
     return result;
   } finally {
     await browser.close();

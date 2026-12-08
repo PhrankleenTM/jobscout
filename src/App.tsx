@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import AuthScreen from "./AuthScreen";
 import CvUpload from "./CvUpload";
-import { api, EMPTY_PREFS, type ApplicationSummary, type Channel, type FoundJob, type Settings } from "./api";
+import { api, EMPTY_PREFS, type ApplicationSummary, type ApplyTask, type Channel, type FoundJob, type Settings } from "./api";
 import { authClient } from "./auth";
 import { checkJob, lagosDate, MAX_AGE_DAYS } from "./rules";
 import { REJECT_REASONS, type Feedback, type Job, type Preferences } from "./types";
@@ -154,6 +154,7 @@ function Scout() {
   const [appsError, setAppsError] = useState("");
   const [sending, setSending] = useState<string[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [tasks, setTasks] = useState<ApplyTask[]>([]);
   const skipSave = useRef(true);
 
   useEffect(() => {
@@ -245,15 +246,17 @@ function Scout() {
       if (busy || document.visibilityState !== "visible") return;
       busy = true;
       try {
-        const [foundJobs, foundApps] = await Promise.all([api.jobs(), api.applications()]);
+        const [foundJobs, foundApps, foundTasks] = await Promise.all([api.jobs(), api.applications(), api.applyTasks()]);
         setJobs(foundJobs.jobs);
         setApps(foundApps.applications);
+        setTasks(foundTasks.tasks);
       } catch {
         // A background refresh never replaces what is already on screen with an error.
       } finally {
         busy = false;
       }
     };
+    void tick();
     const timer = window.setInterval(tick, 10_000);
     window.addEventListener("focus", tick);
     document.addEventListener("visibilitychange", tick);
@@ -404,6 +407,57 @@ function Scout() {
     } catch (e) {
       setJobsError(e instanceof Error ? e.message : "That could not be marked as applied.");
     }
+  };
+
+  const queueForm = async (job: FoundJob) => {
+    try {
+      const { task } = await api.createApplyTask(job.id);
+      setTasks((all) => [task, ...all.filter((t) => t.id !== task.id)]);
+    } catch (e) {
+      setJobsError(e instanceof Error ? e.message : "The form could not be queued.");
+    }
+  };
+
+  const approveTask = async (task: ApplyTask) => {
+    try {
+      await api.updateApplyTask(task.id, "approve");
+      setTasks((all) => all.map((t) => (t.id === task.id ? { ...t, status: "approved" } : t)));
+    } catch (e) {
+      setJobsError(e instanceof Error ? e.message : "That task could not be approved.");
+    }
+  };
+
+  const retryTask = async (task: ApplyTask) => {
+    try {
+      await api.updateApplyTask(task.id, "retry");
+      setTasks((all) => all.map((t) => (t.id === task.id ? { ...t, status: "queued", report: null } : t)));
+    } catch (e) {
+      setJobsError(e instanceof Error ? e.message : "That task could not be retried.");
+    }
+  };
+
+  const formTask = (job: FoundJob) => {
+    const task = tasks.find((t) => t.application_id === job.application_id);
+    if (!task) {
+      return <button type="button" onClick={() => queueForm(job)}>Fill form for me</button>;
+    }
+    if (task.status === "queued" || task.status === "running") return <p className="hint">Filling your form, one moment...</p>;
+    if (task.status === "filled") {
+      return (
+        <>
+          <p className="hint">Form filled. Open the page, check it, then approve to submit.</p>
+          <button type="button" className="primary" onClick={() => approveTask(task)}>Approve and submit</button>
+        </>
+      );
+    }
+    if (task.status === "approved" || task.status === "submitting") return <p className="hint">Submitting after your approval...</p>;
+    if (task.status === "submitted") return <p className="ok">Submitted by the agent.</p>;
+    return (
+      <>
+        <p className="error">{task.report?.reason ?? "The form could not be filled."}</p>
+        <button type="button" onClick={() => retryTask(task)}>Try again</button>
+      </>
+    );
   };
 
   const refreshApps = async () => {
@@ -591,6 +645,7 @@ function Scout() {
                           {job.application_status === "approved" && !job.apply_email && (
                             <p className="hint">No email in this listing. Apply on the site, then mark it applied.</p>
                           )}
+                          {job.application_status === "approved" && !job.apply_email && formTask(job)}
                           {job.application_status && !["draft", "approved"].includes(job.application_status) && (
                             <span className="verdict">{job.application_status}</span>
                           )}

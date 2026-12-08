@@ -10,6 +10,7 @@
         "test:form": "tsx --test test/form-fill.test.ts",
         "apply-form": "tsx worker/apply-form.ts",
         "auto-send": "tsx worker/auto-send.ts",
+        "process-apply": "tsx worker/process-apply.ts",
         "scout": "tsx worker/run.ts",
         "gmail-auth": "tsx worker/gmail-auth.ts",
         "prepare-apps": "tsx worker/prepare.ts"
@@ -38,6 +39,7 @@
         "@types/react-dom": "^19.0.0",
         "@vercel/node": "^37.0.0",
         "@vitejs/plugin-react": "^4.3.0",
+        "playwright": "^1.65.2",
         "playwright-core": "^1.65.2",
         "tsx": "^4.19.0",
         "typescript": "^5.6.0",

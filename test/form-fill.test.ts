@@ -72,6 +72,14 @@ test("submits only when explicitly allowed", async () => {
   }
 });
 
+test("follows an Apply button to the form", async () => {
+  const result = await fillApplicationForm({ url: fixture("apply-button.html"), prefs, draft: { coverLetter: "Short letter." } });
+  assert.equal(result.status, "filled");
+  const fields = result.filled.map((f) => f.field).join(" ");
+  assert.match(fields, /full name/i);
+  assert.match(fields, /email/i);
+});
+
 test("stops on a login wall or CAPTCHA", async () => {
   const result = await fillApplicationForm({ url: fixture("login-captcha-form.html"), prefs, draft: { coverLetter: "Hi" } });
   assert.equal(result.status, "blocked");

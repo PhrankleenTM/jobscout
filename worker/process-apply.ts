@@ -1,0 +1,123 @@
+// Works through the form-filling queue. It fills and, only after your approval, submits.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Pool, type PoolClient } from "pg";
+import { renderCv } from "../functions/api/lib/pdf";
+import { sendTelegram, telegramConfigured } from "../functions/api/lib/telegram";
+import type { Preferences } from "../src/types";
+import { fillApplicationForm } from "./form-fill";
+
+try {
+  process.loadEnvFile(".env.local");
+} catch {
+  // CI passes values in the environment.
+}
+
+const connectionString = process.env.SCOUT_DATABASE_URL ?? process.env.APP_DATABASE_URL ?? process.env.DATABASE_URL;
+const userId = process.env.SCOUT_USER_ID;
+if (!connectionString || !userId) throw new Error("Set the database URL and SCOUT_USER_ID.");
+
+const pool = new Pool({ connectionString, max: 1 });
+pool.on("error", (error) => console.error("Database pool error:", error.message));
+
+async function withUser<T>(fn: (db: PoolClient) => Promise<T>): Promise<T> {
+  const db = await pool.connect();
+  try {
+    await db.query("begin");
+    await db.query("select set_config('app.user_id', $1, true)", [userId]);
+    const result = await fn(db);
+    await db.query("commit");
+    return result;
+  } catch (error) {
+    await db.query("rollback").catch(() => {});
+    throw error;
+  } finally {
+    db.release();
+  }
+}
+
+const counts = { filled: 0, submitted: 0, blocked: 0, failed: 0 };
+
+try {
+  const tasks = await withUser(async (db) => {
+    const rows = await db.query(
+      `select t.id, t.status, t.job_id, j.title, j.company, j.source, j.apply_url, j.source_url,
+              a.cv, a.cover_letter, a.email_subject, a.email_body, p.data as prefs
+       from apply_tasks t
+       join jobs j on j.id = t.job_id and j.user_id = t.user_id
+       join applications a on a.id = t.application_id
+       join preferences p on p.user_id = t.user_id
+       where t.user_id = $1 and t.status in ('queued', 'approved')
+       order by t.created_at limit 2`,
+      [userId],
+    );
+    return rows.rows;
+  });
+
+  for (const task of tasks) {
+    const submit = task.status === "approved";
+    const claimed = await withUser(async (db) => {
+      const row = await db.query(
+        `update apply_tasks set status = $3, updated_at = now()
+         where id = $1 and user_id = $2 and status = $4 returning id`,
+        [task.id, userId, submit ? "submitting" : "running", task.status],
+      );
+      return Boolean(row.rows[0]);
+    });
+    if (!claimed) continue;
+
+    const prefs = task.prefs as Preferences;
+    let cvPath = "";
+    try {
+      const pdf = await renderCv(
+        { cv: task.cv, coverLetter: task.cover_letter ?? "", emailSubject: task.email_subject ?? "", emailBody: task.email_body ?? "" },
+        prefs,
+      );
+      cvPath = path.join(os.tmpdir(), `jobscout-${task.id}.pdf`);
+      fs.writeFileSync(cvPath, pdf);
+
+      const result = await fillApplicationForm({
+        url: task.apply_url ?? task.source_url,
+        prefs,
+        draft: { coverLetter: task.cover_letter ?? "" },
+        cvPath,
+        allowSubmit: submit,
+      });
+
+      const status = result.status === "blocked" ? "blocked" : result.submitted ? "submitted" : "filled";
+      counts[status === "submitted" ? "submitted" : status === "blocked" ? "blocked" : "filled"]++;
+      await withUser((db) =>
+        db.query("update apply_tasks set status = $2, report = $3::jsonb, updated_at = now() where id = $1", [
+          task.id,
+          status,
+          JSON.stringify({
+            reason: result.reason,
+            submitted: result.submitted,
+            filled: result.filled,
+            skipped: result.skipped,
+            pageText: result.pageText,
+          }),
+        ]),
+      );
+    } catch (error) {
+      counts.failed++;
+      await withUser((db) =>
+        db.query("update apply_tasks set status = 'failed', report = $2::jsonb, updated_at = now() where id = $1", [
+          task.id,
+          JSON.stringify({ reason: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300) }),
+        ]),
+      );
+    } finally {
+      if (cvPath) fs.rmSync(cvPath, { force: true });
+    }
+  }
+} finally {
+  if (telegramConfigured()) {
+    await sendTelegram(
+      `Job Scout forms\nFilled: ${counts.filled}. Submitted after approval: ${counts.submitted}. Blocked: ${counts.blocked}. Failed: ${counts.failed}.`,
+    ).catch((error) => console.warn("telegram summary failed", error));
+  }
+  console.log(`forms finished: ${JSON.stringify(counts)}`);
+  await pool.end();
+}

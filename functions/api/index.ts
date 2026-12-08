@@ -702,6 +702,79 @@ app.post("/api/applications/:applicationId/mark-sent", async (c) => {
   return c.json({ ok: true, application: row });
 });
 
+app.get("/api/apply-tasks", async (c) => {
+  const id = c.get("claims").sub;
+  const rows = await withUser(id, (db) =>
+    db.query(
+      `select t.id, t.job_id, t.application_id, t.status, t.report, t.created_at, t.updated_at,
+              j.title, j.company, j.source_url
+       from apply_tasks t join jobs j on j.id = t.job_id and j.user_id = t.user_id
+       where t.user_id = $1 order by t.created_at desc limit 50`,
+      [id],
+    ),
+  );
+  return c.json({ tasks: rows.rows });
+});
+
+app.post("/api/apply-tasks", async (c) => {
+  const id = c.get("claims").sub;
+  const body = await c.req.json<{ jobId?: string }>().catch(() => null);
+  if (!body?.jobId) return c.json({ error: "Expected a jobId" }, 400);
+
+  const loaded = await withUser(id, async (db) => {
+    const row = await db.query(
+      `select j.id, j.source, j.source_url, j.apply_url, a.id as application_id, a.status
+       from jobs j join applications a on a.job_id = j.id and a.user_id = j.user_id
+       where j.id = $1 and j.user_id = $2`,
+      [body.jobId, id],
+    );
+    return row.rows[0] ?? null;
+  });
+  if (!loaded) return c.json({ error: "Prepare the application first." }, 404);
+  if (loaded.status !== "approved") return c.json({ error: "Approve the application first." }, 400);
+
+  const url = loaded.apply_url ?? loaded.source_url ?? "";
+  if (/indeed\.com|jobberman\.com/i.test(url) || /Indeed|Jobberman/.test(loaded.source)) {
+    return c.json({ error: "Do not automate Indeed or Jobberman. Open the listing and apply yourself, then mark it applied." }, 400);
+  }
+
+  const task = await withUser(id, async (db) => {
+    const existing = await db.query(
+      "select id, status from apply_tasks where user_id = $1 and application_id = $2 and status in ('queued','running','filled','approved','submitting') order by created_at desc limit 1",
+      [id, loaded.application_id],
+    );
+    if (existing.rows[0]) return existing.rows[0];
+    const inserted = await db.query(
+      "insert into apply_tasks (user_id, job_id, application_id) values ($1, $2, $3) returning id, status, created_at",
+      [id, loaded.id, loaded.application_id],
+    );
+    return inserted.rows[0];
+  });
+  return c.json({ task });
+});
+
+app.patch("/api/apply-tasks/:taskId", async (c) => {
+  const id = c.get("claims").sub;
+  const body = await c.req.json<{ action?: string }>().catch(() => null);
+  if (body?.action !== "approve" && body?.action !== "retry") return c.json({ error: "Expected action approve or retry" }, 400);
+
+  const row = await withUser(id, async (db) => {
+    const updated =
+      body.action === "approve"
+        ? await db.query(
+            "update apply_tasks set status = 'approved', updated_at = now() where id = $1 and user_id = $2 and status = 'filled' returning id, status",
+            [c.req.param("taskId"), id],
+          )
+        : await db.query(
+            "update apply_tasks set status = 'queued', report = null, updated_at = now() where id = $1 and user_id = $2 and status in ('blocked','failed') returning id, status",
+            [c.req.param("taskId"), id],
+          );
+    return updated.rows[0] ?? null;
+  });
+  if (!row) return c.json({ error: "That task cannot do that right now." }, 400);
+  return c.json({ task: row });
+});
+
 app.onError((error, c) => {
   console.error(error);
   return c.json({ error: "Something went wrong" }, 500);

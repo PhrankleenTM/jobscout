@@ -1,0 +1,32 @@
+name: Apply forms
+
+on:
+  schedule:
+    - cron: "0 */2 * * *" # every two hours
+  workflow_dispatch:
+
+concurrency:
+  group: apply-forms
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run process-apply
+        env:
+          SCOUT_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SCOUT_USER_ID: ${{ secrets.SCOUT_USER_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

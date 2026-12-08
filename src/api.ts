@@ -76,6 +76,25 @@ export interface ApplicationSummary {
   score: number | null;
 }
 
+export interface ApplyTask {
+  id: string;
+  job_id: string;
+  application_id: string;
+  status: "queued" | "running" | "filled" | "approved" | "submitting" | "submitted" | "blocked" | "failed";
+  report: {
+    reason?: string;
+    submitted?: boolean;
+    filled?: { field: string; value: string }[];
+    skipped?: { field: string; reason: string }[];
+    pageText?: string;
+  } | null;
+  created_at: string;
+  updated_at: string;
+  title?: string;
+  company?: string;
+  source_url?: string;
+}
+
 export interface Channel {
   id: string;
   username: string;
@@ -245,5 +264,21 @@ export const api = {
   markApplied: (applicationId: string) =>
     request<{ ok: true; application: { id: string; status: string } }>(`/api/applications/${applicationId}/mark-sent`, {
       method: "POST",
+    }),
+
+  applyTasks: () => request<{ tasks: ApplyTask[] }>("/api/apply-tasks"),
+
+  createApplyTask: (jobId: string) =>
+    request<{ task: ApplyTask }>("/api/apply-tasks", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jobId }),
+    }),
+
+  updateApplyTask: (taskId: string, action: "approve" | "retry") =>
+    request<{ task: ApplyTask }>(`/api/apply-tasks/${taskId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action }),
     }),
 };
