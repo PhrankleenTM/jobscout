@@ -540,7 +540,7 @@ app.post("/api/applications/:applicationId/send", async (c) => {
 
   const loaded = await withUser(id, async (db) => {
     const row = await db.query(
-      `select a.id, a.status, a.email_to, a.email_subject, a.email_body, a.cv_file_id,
+      `select a.id, a.status, a.email_to, a.email_subject, a.email_body, a.cover_letter, a.cv_file_id,
               j.title, j.company, j.description, j.source_url, j.posted_at, j.deadline,
               p.data as prefs, s.paused, s.test_mode, s.test_email, s.daily_send_date, s.daily_send_count
        from applications a
@@ -574,6 +574,11 @@ app.post("/api/applications/:applicationId/send", async (c) => {
     return c.json({ error: "The deadline has passed." }, 410);
   }
   if (/rotic/i.test(loaded.company)) return c.json({ error: "That employer is blocked." }, 403);
+
+  const risky = /(expected\s+(monthly\s+)?pay|salary\s+expectation|expect(?:ing)?\s+(?:a\s+)?(?:monthly\s+)?(?:pay|salary)|(?:start|resume|available)[^.!?]{0,30}\b(?:in|within)\s+\d+\s+days)/i;
+  if (risky.test(`${loaded.email_subject ?? ""} ${loaded.email_body ?? ""} ${loaded.cover_letter ?? ""}`)) {
+    return c.json({ error: "This draft mentions pay or a delayed start. Prepare the application again first." }, 400);
+  }
 
   const to = loaded.test_mode ? (loaded.test_email ?? loaded.prefs.email) : loaded.email_to;
   if (!to) return c.json({ error: "No employer email address was found in this listing." }, 400);

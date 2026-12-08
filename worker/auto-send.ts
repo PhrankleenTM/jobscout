@@ -76,6 +76,18 @@ try {
     note = gate.stop ?? "";
   } else {
     for (const row of gate.rows) {
+      const risky = /(expected\s+(monthly\s+)?pay|salary\s+expectation|expect(?:ing)?\s+(?:a\s+)?(?:monthly\s+)?(?:pay|salary)|(?:start|resume|available)[^.!?]{0,30}\b(?:in|within)\s+\d+\s+days)/i;
+      if (risky.test(`${row.email_subject ?? ""} ${row.email_body ?? ""} ${row.cover_letter ?? ""}`)) {
+        failed++;
+        await withUser((db) =>
+          db.query("update applications set error = $3, updated_at = now() where id = $1 and user_id = $2", [
+            row.id,
+            userId,
+            "Draft mentions pay or a delayed start. Prepare it again.",
+          ]),
+        );
+        continue;
+      }
       const to = gate.settings.test_mode ? (gate.settings.test_email ?? gate.prefs.email) : row.email_to;
       if (!to) {
         failed++;
