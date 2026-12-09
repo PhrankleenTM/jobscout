@@ -7,6 +7,7 @@ import { checkJob, lagosDate, MAX_AGE_DAYS } from "./rules";
 import { REJECT_REASONS, type Feedback, type Job, type Preferences } from "./types";
 
 const TABS = ["Home", "Jobs", "Settings", "Applications"] as const;
+const APP_STATUSES = ["draft", "approved", "sending", "sent", "replied", "interview", "offer", "rejected", "skipped"] as const;
 
 const ICONS = {
   Home: "M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm5 12 4.5 4.5",
@@ -163,6 +164,7 @@ function Scout() {
   const [scanMessage, setScanMessage] = useState("");
   const [preview, setPreview] = useState<{ taskId: string; url: string } | null>(null);
   const [queueing, setQueueing] = useState<string[]>([]);
+  const [appFilter, setAppFilter] = useState<string>("all");
   const skipSave = useRef(true);
 
   useEffect(() => {
@@ -624,6 +626,9 @@ function Scout() {
       return [...all.filter((f) => f.jobId !== jobId), { ...old, ...patch }];
     });
 
+  const shownApps = appFilter === "all" ? apps : apps.filter((app) => app.status === appFilter);
+  const appCount = (status: string) => apps.filter((app) => app.status === status).length;
+
   return (
     <div className="app">
       <header className="hero">
@@ -958,8 +963,17 @@ function Scout() {
 
           <Card icon="Applications" title="Applications" sub="Prepared, approved, sent and their outcomes.">
             {appsError && <p className="error" role="alert">{appsError}</p>}
-            {apps.length === 0 && <p className="hint">Nothing yet. Prepare an application from the Search tab.</p>}
-            {apps.map((app) => (
+            <div className="chips">
+              <button type="button" className="chip" aria-pressed={appFilter === "all"} onClick={() => setAppFilter("all")}>All ({apps.length})</button>
+              {APP_STATUSES.map((status) => (
+                <button type="button" key={status} className="chip" aria-pressed={appFilter === status} onClick={() => setAppFilter(status)}>
+                  {status} ({appCount(status)})
+                </button>
+              ))}
+            </div>
+            {apps.length === 0 && <p className="hint">Nothing yet. Prepare an application from the Jobs tab.</p>}
+            {apps.length > 0 && shownApps.length === 0 && <p className="hint">No applications with that status.</p>}
+            {shownApps.map((app) => (
               <article className="job-row" key={app.id}>
                 <div>
                   <b>{app.title}</b>
