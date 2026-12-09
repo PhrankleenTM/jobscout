@@ -161,6 +161,7 @@ function Scout() {
   const [scanning, setScanning] = useState(false);
   const [scanMessage, setScanMessage] = useState("");
   const [preview, setPreview] = useState<{ taskId: string; url: string } | null>(null);
+  const [queueing, setQueueing] = useState<string[]>([]);
   const skipSave = useRef(true);
 
   useEffect(() => {
@@ -416,11 +417,15 @@ function Scout() {
   };
 
   const queueForm = async (job: FoundJob) => {
+    if (queueing.includes(job.id)) return;
+    setQueueing((all) => [...all, job.id]);
     try {
       const { task } = await api.createApplyTask(job.id);
       setTasks((all) => [task, ...all.filter((t) => t.id !== task.id)]);
     } catch (e) {
       setJobsError(e instanceof Error ? e.message : "The form could not be queued.");
+    } finally {
+      setQueueing((all) => all.filter((id) => id !== job.id));
     }
   };
 
@@ -476,7 +481,12 @@ function Scout() {
     }
     const task = tasks.find((t) => t.application_id === job.application_id);
     if (!task) {
-      return <button type="button" onClick={() => queueForm(job)}>Fill form for me</button>;
+      const busy = queueing.includes(job.id);
+      return (
+        <button type="button" onClick={() => queueForm(job)} disabled={busy}>
+          {busy ? "Adding to queue..." : "Fill form for me"}
+        </button>
+      );
     }
     if (task.status === "queued") return <p className="hint">Queued. The form worker will open it shortly.</p>;
     if (task.status === "running") return <p className="hint">Filling your form, one moment...</p>;
