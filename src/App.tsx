@@ -416,6 +416,17 @@ function Scout() {
     }
   };
 
+  const reapply = async (job: FoundJob) => {
+    if (!job.application_id) return;
+    try {
+      await api.reapply(job.application_id);
+      setJobs((all) => all.map((j) => (j.application_id === job.application_id ? { ...j, application_status: "draft" } : j)));
+      await refreshApps();
+    } catch (e) {
+      setJobsError(e instanceof Error ? e.message : "That application could not be reset.");
+    }
+  };
+
   const queueForm = async (job: FoundJob) => {
     if (queueing.includes(job.id)) return;
     setQueueing((all) => [...all, job.id]);
@@ -649,33 +660,46 @@ function Scout() {
                     {job.status === "review" && job.score === null && (
                       <p className="verdict review">Check this: {job.reject_reasons.join(", ")}</p>
                     )}
-                    <div className="two actions job-actions">
-                      <button type="button" className="yes" aria-pressed={job.feedback_verdict === "good"} onClick={() => rateJob(job, "good")}>Good match</button>
-                      <button type="button" className="no" aria-pressed={job.feedback_verdict === "no"} onClick={() => rateJob(job, "no", job.feedback_reasons ?? [])}>Not for me</button>
-                    </div>
-                    {job.feedback_verdict === "no" && (
-                      <div className="chips">
-                        {REJECT_REASONS.map((reason) => {
-                          const on = (job.feedback_reasons ?? []).includes(reason);
-                          const next = on ? (job.feedback_reasons ?? []).filter((r) => r !== reason) : [...(job.feedback_reasons ?? []), reason];
-                          return (
-                            <button type="button" key={reason} className="chip" aria-pressed={on} onClick={() => rateJob(job, "no", next)}>
-                              {reason}
-                            </button>
-                          );
-                        })}
+                    {job.application_status !== "sent" && (
+                      <>
+                        <div className="two actions job-actions">
+                          <button type="button" className="yes" aria-pressed={job.feedback_verdict === "good"} onClick={() => rateJob(job, "good")}>Good match</button>
+                          <button type="button" className="no" aria-pressed={job.feedback_verdict === "no"} onClick={() => rateJob(job, "no", job.feedback_reasons ?? [])}>Not for me</button>
+                        </div>
+                        {job.feedback_verdict === "no" && (
+                          <div className="chips">
+                            {REJECT_REASONS.map((reason) => {
+                              const on = (job.feedback_reasons ?? []).includes(reason);
+                              const next = on ? (job.feedback_reasons ?? []).filter((r) => r !== reason) : [...(job.feedback_reasons ?? []), reason];
+                              return (
+                                <button type="button" key={reason} className="chip" aria-pressed={on} onClick={() => rateJob(job, "no", next)}>
+                                  {reason}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {job.application_status !== "sent" && (
+                      <div className="two actions job-actions">
+                        <button type="button" onClick={() => prepareJob(job)} disabled={preparing.includes(job.id)}>
+                          {preparing.includes(job.id) ? "Preparing..." : job.application_id ? "Prepare again" : "Prepare application"}
+                        </button>
+                        {job.cv_file_id && (
+                          <button type="button" onClick={() => openCv(job.cv_file_id as string)}>Download CV</button>
+                        )}
                       </div>
                     )}
-                    <div className="two actions job-actions">
-                      <button type="button" onClick={() => prepareJob(job)} disabled={preparing.includes(job.id)}>
-                        {preparing.includes(job.id) ? "Preparing..." : job.application_id ? "Prepare again" : "Prepare application"}
-                      </button>
-                      {job.cv_file_id && (
-                        <button type="button" onClick={() => openCv(job.cv_file_id as string)}>Download CV</button>
-                      )}
-                    </div>
                     {job.application_id && (
                       <div className="prepared">
+                        {job.application_status === "sent" ? (
+                          <div className="sent-row">
+                            <span className="sent-pill">Application Sent</span>
+                            <button type="button" onClick={() => reapply(job)}>Reapply</button>
+                          </div>
+                        ) : (
+                          <>
                         {job.application_error ? (
                           <p className="error">Fix before sending: {job.application_error}</p>
                         ) : (
@@ -722,6 +746,8 @@ function Scout() {
                             <span className="verdict">{job.application_status}</span>
                           )}
                         </div>
+                          </>
+                        )}
                       </div>
                     )}
                   </div>

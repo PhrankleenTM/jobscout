@@ -833,6 +833,22 @@ app.get("/api/apply-tasks/:taskId/screenshot", async (c) => {
   });
 });
 
+app.post("/api/applications/:applicationId/reapply", async (c) => {
+  const id = c.get("claims").sub;
+  const row = await withUser(id, async (db) => {
+    const updated = await db.query(
+      `update applications set status = 'draft', sent_at = null, sent_to = null, approved_at = null,
+         send_key = null, error = null, updated_at = now()
+       where id = $1 and user_id = $2 and status in ('sent', 'replied', 'interview', 'offer', 'rejected')
+       returning id, status, updated_at`,
+      [c.req.param("applicationId"), id],
+    );
+    return updated.rows[0] ?? null;
+  });
+  if (!row) return c.json({ error: "That application cannot be reapplied right now." }, 400);
+  return c.json({ application: row });
+});
+
 app.onError((error, c) => {
   console.error(error);
   return c.json({ error: "Something went wrong" }, 500);

@@ -267,6 +267,11 @@ export const api = {
       method: "POST",
     }),
 
+  reapply: (applicationId: string) =>
+    request<{ application: { id: string; status: string } }>(`/api/applications/${applicationId}/reapply`, {
+      method: "POST",
+    }),
+
   applyTasks: () => request<{ tasks: ApplyTask[] }>("/api/apply-tasks"),
 
   createApplyTask: (jobId: string) =>
