@@ -41,7 +41,7 @@ export interface FoundJob {
   posted_at: string | null;
   deadline: string | null;
   monthly_salary: number | null;
-  status: "new" | "review";
+  status: "new" | "review" | "shortlisted" | "rejected";
   reject_reasons: string[];
   score: number | null;
   score_reasons: string | null;
@@ -187,6 +187,11 @@ export const api = {
   state: () => request<State>("/api/state"),
 
   jobs: () => request<{ jobs: FoundJob[] }>("/api/jobs"),
+
+  skippedJobs: () => request<{ jobs: FoundJob[] }>("/api/jobs/skipped"),
+
+  overrideJob: (jobId: string) =>
+    request<{ job: { id: string; status: string } }>(`/api/jobs/${jobId}/override`, { method: "POST" }),
 
   savePreferences: (preferences: Preferences) =>
     request<{ ok: true }>("/api/preferences", {

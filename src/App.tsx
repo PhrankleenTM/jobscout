@@ -158,6 +158,7 @@ function Scout() {
   const [sending, setSending] = useState<string[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [tasks, setTasks] = useState<ApplyTask[]>([]);
+  const [skipped, setSkipped] = useState<FoundJob[]>([]);
   const [scanning, setScanning] = useState(false);
   const [scanMessage, setScanMessage] = useState("");
   const [preview, setPreview] = useState<{ taskId: string; url: string } | null>(null);
@@ -224,6 +225,21 @@ function Scout() {
       })
       .catch(() => {
         if (alive) setAppsError("Could not load your applications.");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .skippedJobs()
+      .then((found) => {
+        if (alive) setSkipped(found.jobs);
+      })
+      .catch(() => {
+        if (alive) setJobsError("Could not load the skipped jobs.");
       });
     return () => {
       alive = false;
@@ -424,6 +440,17 @@ function Scout() {
       await refreshApps();
     } catch (e) {
       setJobsError(e instanceof Error ? e.message : "That application could not be reset.");
+    }
+  };
+
+  const overrideJob = async (job: FoundJob) => {
+    try {
+      await api.overrideJob(job.id);
+      setSkipped((all) => all.filter((j) => j.id !== job.id));
+      const found = await api.jobs();
+      setJobs(found.jobs);
+    } catch (e) {
+      setJobsError(e instanceof Error ? e.message : "That job could not be moved back to review.");
     }
   };
 
@@ -754,6 +781,23 @@ function Scout() {
                   <a href={job.source_url} target="_blank" rel="noreferrer">Open</a>
                 </article>
               ))}
+            </section>
+            <section className="card">
+              <details>
+                <summary>Skipped jobs ({skipped.length})</summary>
+                <p className="hint">Jobs your rules rejected. Override one if it was a mistake.</p>
+                {skipped.length === 0 && <p className="hint">Nothing skipped yet.</p>}
+                {skipped.map((job) => (
+                  <article className="job-row" key={job.id}>
+                    <div>
+                      <b>{job.title}</b>
+                      <p className="hint">{[job.company, job.location, job.posted_at].filter(Boolean).join(" · ")}</p>
+                      <p className="verdict">{job.reject_reasons.join(", ") || "Rejected"}</p>
+                    </div>
+                    <button type="button" onClick={() => overrideJob(job)}>Override</button>
+                  </article>
+                ))}
+              </details>
             </section>
           </>
         )}

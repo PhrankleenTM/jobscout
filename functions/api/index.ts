@@ -833,6 +833,35 @@ app.get("/api/apply-tasks/:taskId/screenshot", async (c) => {
   });
 });
 
+app.get("/api/jobs/skipped", async (c) => {
+  const id = c.get("claims").sub;
+  const rows = await withUser(id, (db) =>
+    db.query(
+      `select id, source, source_url, title, company, location, work_mode, posted_at, deadline,
+              monthly_salary, status, reject_reasons, score, score_reasons
+       from jobs where user_id = $1 and status = 'rejected'
+       order by found_at desc limit 100`,
+      [id],
+    ),
+  );
+  return c.json({ jobs: rows.rows });
+});
+
+app.post("/api/jobs/:jobId/override", async (c) => {
+  const id = c.get("claims").sub;
+  const row = await withUser(id, async (db) => {
+    const updated = await db.query(
+      `update jobs set status = 'review', reject_reasons = '{}', updated_at = now()
+       where id = $1 and user_id = $2 and status = 'rejected'
+       returning id, title, company, location, work_mode, posted_at, source_url, status`,
+      [c.req.param("jobId"), id],
+    );
+    return updated.rows[0] ?? null;
+  });
+  if (!row) return c.json({ error: "That job was not found in the skipped list." }, 404);
+  return c.json({ job: row });
+});
+
 app.post("/api/applications/:applicationId/reapply", async (c) => {
   const id = c.get("claims").sub;
   const row = await withUser(id, async (db) => {
