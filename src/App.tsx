@@ -457,6 +457,14 @@ function Scout() {
 
   const formTask = (job: FoundJob) => {
     const url = job.apply_url ?? job.source_url;
+    if (/t\.me|telegram\./i.test(url)) {
+      return (
+        <>
+          <p className="hint">This Telegram post has no application link. Open it and apply yourself.</p>
+          <a className="button" href={job.source_url} target="_blank" rel="noreferrer">Open post</a>
+        </>
+      );
+    }
     if (/indeed\.com|jobberman\.com/i.test(url) || /Indeed|Jobberman/i.test(job.source)) {
       const site = /Indeed/i.test(`${job.source} ${url}`) ? "Indeed" : "Jobberman";
       return (

@@ -4,6 +4,7 @@ import type { WorkMode } from "../../src/types";
 export interface SourceJob {
   source: string;
   sourceUrl: string;
+  applyUrl?: string;
   title: string;
   company: string;
   location: string;

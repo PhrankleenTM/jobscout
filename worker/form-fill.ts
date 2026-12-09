@@ -1,7 +1,7 @@
 // Fills simple application forms. It never bypasses a login or CAPTCHA,
 // and it never submits unless the caller explicitly allows it.
-import { chromium, type Locator } from "playwright-core";
 import { existsSync } from "node:fs";
+import { chromium, type Locator } from "playwright-core";
 import type { Preferences } from "../src/types";
 
 export interface FormDraft {
@@ -32,7 +32,7 @@ async function launch() {
 
 /** A readable description of one field, from its label, name, id and placeholder. */
 async function describe(field: Locator): Promise<{ text: string; type: string; tag: string }> {
-  const info = await field.evaluate((el) => {
+  return field.evaluate((el) => {
     const element = el as HTMLInputElement;
     const id = element.id;
     const label = id ? document.querySelector(`label[for="${CSS.escape(id)}"]`)?.textContent : "";
@@ -56,7 +56,6 @@ async function describe(field: Locator): Promise<{ text: string; type: string; t
       tag: element.tagName.toLowerCase(),
     };
   });
-  return info;
 }
 
 function valueFor(
@@ -92,6 +91,8 @@ function valueFor(
   return { reason: "No safe answer known" };
 }
 
+const APPLY_TEXT = /^(apply|apply now|apply for this job|apply online|easy apply|apply here)$/i;
+
 export async function fillApplicationForm(input: {
   url: string;
   prefs: Preferences;
@@ -106,7 +107,7 @@ export async function fillApplicationForm(input: {
     await page.goto(input.url, { waitUntil: "domcontentloaded", timeout: 45_000 });
     let work = page;
 
-    const checkPage = async () => {
+    const checkPage = async (): Promise<string | null> => {
       const html = await work.content();
       const body = await work.locator("body").innerText().catch(() => "");
       const captcha =
@@ -127,23 +128,82 @@ export async function fillApplicationForm(input: {
       return result;
     }
 
-    const usableFields = async () => {
-      const all = work.locator("input, textarea, select");
-      let n = 0;
-      for (let i = 0; i < (await all.count()); i++) {
-        const f = all.nth(i);
-        const type = (await f.getAttribute("type"))?.toLowerCase();
-        if (await f.isVisible().catch(() => false) && !["hidden", "submit", "button", "checkbox", "radio", "search"].includes(type ?? "")) n++;
+    /** Fills every field it understands, across the page and any iframes. */
+    const fillFields = async () => {
+      const filled: { field: string; value: string }[] = [];
+      const skipped: { field: string; reason: string }[] = [];
+      for (const frame of work.frames()) {
+        const fields = frame.locator("input, textarea, select");
+        const count = await fields.count();
+        for (let i = 0; i < count; i++) {
+          const field = fields.nth(i);
+          if (!(await field.isVisible().catch(() => false))) continue;
+          const desc = await describe(field);
+          if (["hidden", "submit", "button", "checkbox", "radio", "search"].includes(desc.type)) continue;
+          const wanted = valueFor(desc, input.prefs, input.draft);
+          const label = desc.text.slice(0, 60) || `field ${i + 1}`;
+          if (wanted.file) {
+            if (!input.cvPath) {
+              skipped.push({ field: label, reason: "No CV file available" });
+              continue;
+            }
+            await field.setInputFiles(input.cvPath);
+            filled.push({ field: label, value: "CV attached" });
+            continue;
+          }
+          if (!wanted.value) {
+            if (wanted.reason !== "No safe answer known") skipped.push({ field: label, reason: wanted.reason ?? "No answer" });
+            continue;
+          }
+          try {
+            if (desc.tag === "select") {
+              const options = await field.locator("option").allTextContents();
+              const match = options.find((o) => o.trim().toLowerCase() === wanted.value!.toLowerCase());
+              if (!match) {
+                skipped.push({ field: label, reason: "No matching option" });
+                continue;
+              }
+              await field.selectOption({ label: match.trim() });
+            } else {
+              await field.fill(wanted.value);
+            }
+            filled.push({ field: label, value: wanted.value.slice(0, 60) });
+          } catch (error) {
+            skipped.push({ field: label, reason: error instanceof Error ? error.message.slice(0, 80) : "Could not fill" });
+          }
+        }
       }
-      return n;
+      return { filled, skipped };
     };
 
-    // Listings often have an Apply button before the actual form.
-    if ((await usableFields()) === 0) {
-      const apply = work.getByRole("link", { name: /^apply( now| for this job| online)?$/i }).or(
-        work.getByRole("button", { name: /^apply( now| for this job| online)?$/i }),
-      ).first();
-      if ((await apply.count()) > 0) {
+    const hasStrongField = async () => {
+      if ((await work.locator('input[type="file"]').count()) > 0) return true;
+      if ((await work.locator("textarea").count()) > 0) return true;
+      return (await work.locator('input[name*="cover" i], input[id*="cover" i], input[placeholder*="cover" i], input[name*="message" i]').count()) > 0;
+    };
+    const looksLikeAccountPage = async () => {
+      const body = (await work.locator("body").innerText().catch(() => "")).toLowerCase();
+      return /recruiter|employer dashboard|post a job|paid job|create an account|sign in|newsletter|subscribe/.test(body);
+    };
+
+    let followedApply = false;
+    let outcome = (await hasStrongField()) ? await fillFields() : { filled: [], skipped: [] };
+
+    // Nothing fillable means we are probably on a listing page. Follow its Apply control once.
+    if (outcome.filled.length === 0) {
+      let apply: Locator | null = null;
+      for (const frame of work.frames()) {
+        const candidate = frame
+          .getByRole("link", { name: APPLY_TEXT })
+          .or(frame.getByRole("button", { name: APPLY_TEXT }))
+          .first();
+        if ((await candidate.count()) > 0) {
+          apply = candidate;
+          break;
+        }
+      }
+      if (apply) {
+        followedApply = true;
         const popupPromise = work.context().waitForEvent("page", { timeout: 2500 }).catch(() => null);
         await apply.click().catch(() => {});
         const popup = await popupPromise;
@@ -155,47 +215,24 @@ export async function fillApplicationForm(input: {
           result.reason = obstacle;
           return result;
         }
+        if (await looksLikeAccountPage()) {
+          result.status = "blocked";
+          result.reason = "That page is an account or dashboard page, not an application form.";
+          result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
+          return result;
+        }
+        outcome = await fillFields();
       }
     }
 
-    const fields = work.locator("input, textarea, select");
-    const count = await fields.count();
-    for (let i = 0; i < count; i++) {
-      const field = fields.nth(i);
-      if (!(await field.isVisible().catch(() => false))) continue;
-      const desc = await describe(field);
-      if (["hidden", "submit", "button", "checkbox", "radio", "search"].includes(desc.type)) continue;
-      const wanted = valueFor(desc, input.prefs, input.draft);
-      const label = desc.text.slice(0, 60) || `field ${i + 1}`;
-      if (wanted.file) {
-        if (!input.cvPath) {
-          result.skipped.push({ field: label, reason: "No CV file available" });
-          continue;
-        }
-        await field.setInputFiles(input.cvPath);
-        result.filled.push({ field: label, value: "CV attached" });
-        continue;
-      }
-      if (!wanted.value) {
-        result.skipped.push({ field: label, reason: wanted.reason ?? "No safe answer known" });
-        continue;
-      }
-      try {
-        if (desc.tag === "select") {
-          const options = await field.locator("option").allTextContents();
-          const match = options.find((o) => o.trim().toLowerCase() === wanted.value!.toLowerCase());
-          if (!match) {
-            result.skipped.push({ field: label, reason: "No matching option" });
-            continue;
-          }
-          await field.selectOption({ label: match.trim() });
-        } else {
-          await field.fill(wanted.value);
-        }
-        result.filled.push({ field: label, value: wanted.value.slice(0, 60) });
-      } catch (error) {
-        result.skipped.push({ field: label, reason: error instanceof Error ? error.message.slice(0, 80) : "Could not fill" });
-      }
+    result.filled = outcome.filled;
+    result.skipped = outcome.skipped;
+    result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
+
+    if (outcome.filled.length === 0) {
+      result.status = "blocked";
+      result.reason = followedApply ? "I followed Apply but found no form I can fill." : "I could not find a form I can fill on that page.";
+      return result;
     }
 
     result.screenshot = await work.screenshot({ fullPage: true }).catch(() => undefined);
@@ -206,9 +243,9 @@ export async function fillApplicationForm(input: {
         await submit.click();
         await work.waitForLoadState("domcontentloaded");
         result.submitted = true;
+        result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
       }
     }
-    result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
     return result;
   } finally {
     await browser.close();

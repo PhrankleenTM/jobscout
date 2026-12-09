@@ -36,6 +36,13 @@ export function parseChannelPage(html: string, channel: string, roles: string[] 
     const text = textFrom(textMatch[1]);
     if (text.length < 20) continue;
     const when = block.match(/datetime="([^"]+)"/)?.[1];
+    const hrefs = [...textMatch[1].matchAll(/href=["']([^"']+)["']/gi)].map((m) => decodeEntities(m[1]));
+    const external = hrefs.filter(
+      (href) => /^https?:\/\//i.test(href) && !/t\.me|telegram\.(me|org)|whatsapp\.com|facebook\.com|(twitter|x)\.com|instagram\.com/i.test(href),
+    );
+    const applyUrl =
+      external.find((href) => /(apply|job|career|vacanc|form|greenhouse|lever|workable|smartrecruiters|bamboohr|zoho|docs\.google\.com\/forms)/i.test(href)) ??
+      external[0];
     const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
     let title = lines[0] ?? "";
     if (!roleMatches(title, roles)) {
@@ -47,6 +54,7 @@ export function parseChannelPage(html: string, channel: string, roles: string[] 
     jobs.push({
       source: "Telegram channels",
       sourceUrl: `https://t.me/${post[1]}/${post[2]}`,
+      applyUrl,
       title,
       company: company || "Unknown employer",
       location: guessLocation(text),
