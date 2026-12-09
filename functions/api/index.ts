@@ -652,7 +652,7 @@ interface TelegramUpdate {
     data?: string;
     message?: { chat?: { id?: number }; message_id?: number; text?: string };
   };
-  message?: { chat?: { id?: number } };
+  message?: { chat?: { id?: number }; text?: string };
 }
 
 app.post("/api/telegram/webhook", async (c) => {
@@ -684,7 +684,15 @@ app.post("/api/telegram/webhook", async (c) => {
     return c.json({ ok: true });
   }
 
-  if (update.message) await sendTelegram("Job Scout is connected. I will send application approvals here.").catch(() => {});
+  if (update.message) {
+    const text = update.message.text ?? "";
+    if (/^\/scan\b/i.test(text)) {
+      const started = await dispatchScan();
+      await sendTelegram(started.ok ? "Scan started. New jobs will appear shortly." : started.error ?? "The scan could not be started.").catch(() => {});
+    } else {
+      await sendTelegram("Job Scout is connected. Send /scan to look for jobs now. Approvals arrive here.").catch(() => {});
+    }
+  }
   return c.json({ ok: true });
 });
 
@@ -775,9 +783,10 @@ app.patch("/api/apply-tasks/:taskId", async (c) => {
   return c.json({ task: row });
 });
 
-app.post("/api/scan", async (c) => {
+/** Starts the scout workflow on GitHub. Used by the app button and the Telegram /scan command. */
+async function dispatchScan(): Promise<{ ok: boolean; error?: string }> {
   const token = process.env.GITHUB_DISPATCH_TOKEN;
-  if (!token) return c.json({ error: "Scan now is not set up yet." }, 503);
+  if (!token) return { ok: false, error: "Scan now is not set up yet." };
   const repo = process.env.GITHUB_REPO ?? "PhrankleenTM/jobscout";
   try {
     const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/scout.yml/dispatches`, {
@@ -794,13 +803,18 @@ app.post("/api/scan", async (c) => {
     });
     if (!res.ok) {
       console.error("scan dispatch failed", res.status);
-      return c.json({ error: "The scan could not be started. Try again." }, 502);
+      return { ok: false, error: "The scan could not be started. Try again." };
     }
-    return c.json({ ok: true });
+    return { ok: true };
   } catch (error) {
     console.error("scan dispatch error", error);
-    return c.json({ error: "The scan could not be started. Try again." }, 502);
+    return { ok: false, error: "The scan could not be started. Try again." };
   }
+}
+
+app.post("/api/scan", async (c) => {
+  const result = await dispatchScan();
+  return result.ok ? c.json({ ok: true }) : c.json({ error: result.error }, 502);
 });
 
 app.onError((error, c) => {
