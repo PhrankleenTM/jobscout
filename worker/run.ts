@@ -199,7 +199,10 @@ async function main() {
              company = excluded.company,
              location = excluded.location,
              work_mode = excluded.work_mode,
-             description = excluded.description,
+             description = excluded.description ||
+               case when jobs.description ~ 'Application contact'
+                 then E'\\n\\n' || substring(jobs.description from 'Application contact.*')
+                 else '' end,
              monthly_salary = coalesce(excluded.monthly_salary, jobs.monthly_salary),
              posted_at = coalesce(excluded.posted_at, jobs.posted_at),
              deadline = coalesce(excluded.deadline, jobs.deadline),
