@@ -31,6 +31,32 @@ const clean = (s: string) =>
     .trim();
 
 const EMAIL = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i;
+const BAD_EMAIL = /example\.com|sentry|wixpress|domain\.com|yourdomain|email\.com|@2x|\.png|\.jpg|\.webp/i;
+
+/** The first usable application email on a listing page. */
+function findEmail(html: string): string | null {
+  const decoded = html.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ");
+  const mailto = [...html.matchAll(/mailto:([^"'?>\s]+)/gi)].map((m) => decodeURIComponent(m[1]));
+  const plain = [...decoded.matchAll(new RegExp(EMAIL.source, "gi"))].map((m) => m[0]);
+  return [...mailto, ...plain].map((e) => e.trim().toLowerCase()).find((e) => !BAD_EMAIL.test(e)) ?? null;
+}
+
+/** A likely application or careers link on a listing page. */
+function findApplyLink(html: string, base: string): string | null {
+  const hrefs = [...html.matchAll(/href=["']([^"']+)["']/gi)].map((m) => m[1].replace(/&amp;/g, "&"));
+  for (const href of hrefs) {
+    if (!/(apply|career|vacanc|recruit|application|form)/i.test(href)) continue;
+    if (/facebook|twitter|linkedin|instagram|whatsapp|t\.me|mailto|javascript:/i.test(href)) continue;
+    try {
+      const url = new URL(href, base).toString();
+      if (/jobberman|indeed/i.test(url)) continue;
+      return url;
+    } catch {
+      // Ignore malformed links.
+    }
+  }
+  return null;
+}
 
 /** Same advert from two sources collapses to one row. */
 export function fingerprint(job: SourceJob): string {
@@ -191,6 +217,58 @@ async function main() {
       console.log(summary);
       return { prefs, summary };
     });
+
+    // The feeds often omit the email or apply link that is on the listing page itself.
+    // Only open pages on the Nigerian boards. Indeed and Jobberman are never fetched.
+    const toEnrich = await withUser(async (db) => {
+      const rows = await db.query(
+        `select id, source_url from jobs
+         where user_id = $1 and apply_email is null and status in ('new', 'review')
+           and source in ('HotNigerianJobs', 'MyJobMag') and source_url like 'http%'
+         order by found_at limit 15`,
+        [userId],
+      );
+      return rows.rows as { id: string; source_url: string }[];
+    });
+    let enriched = 0;
+    for (const row of toEnrich) {
+      try {
+        const res = await fetch(row.source_url, {
+          headers: { "user-agent": "JobScout/0.1 (+personal job search)" },
+          signal: AbortSignal.timeout(20_000),
+        });
+        if (!res.ok) continue;
+        const html = await res.text();
+        const email = findEmail(html);
+        const link = email ? null : findApplyLink(html, row.source_url);
+        if (email) {
+          await withUser(async (db) => {
+            await db.query(
+              `update jobs set apply_email = $2, apply_method = 'email',
+                 description = description || $3, updated_at = now()
+               where id = $1 and user_id = $4`,
+              [row.id, email, `\n\nApplication contact from the listing page: ${email}`, userId],
+            );
+            await db.query(
+              `update applications set email_to = $2, updated_at = now()
+               where job_id = $1 and user_id = $3 and email_to is null`,
+              [row.id, email, userId],
+            );
+          });
+          enriched++;
+        } else if (link) {
+          await withUser((db) =>
+            db.query("update jobs set apply_url = $2, apply_method = 'form', updated_at = now() where id = $1 and user_id = $3", [row.id, link, userId]),
+          );
+        }
+      } catch (error) {
+        console.warn(`[warn] could not read ${row.source_url}: ${String(error)}`);
+      }
+      await sleep(600);
+    }
+    if (toEnrich.length) {
+      await withUser((db) => log(db, "info", `Read ${toEnrich.length} listing pages and found ${enriched} application emails.`));
+    }
 
     if (!geminiConfigured()) {
       await withUser((db) => log(db, "warn", "No Gemini key, so nothing was scored."));
