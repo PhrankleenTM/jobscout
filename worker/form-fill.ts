@@ -248,8 +248,8 @@ export async function fillApplicationForm(input: {
     };
     const looksLikeAccountPage = async () => {
       if (/recruiter|employer|dashboard|login|signin|sign-in|register/i.test(work.url())) return true;
-      const headings = (await work.locator("h1, h2").allTextContents().catch(() => [])).join(" ").toLowerCase();
-      return /recruiter|employer|dashboard|post a job|sign in|create an account/.test(headings);
+      const body = (await work.locator("body").innerText().catch(() => "")).toLowerCase();
+      return /recruiter - dashboard|paid job post|free job post|employer dashboard|post a job/.test(body);
     };
 
     if (await looksLikeAccountPage()) {
