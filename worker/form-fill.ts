@@ -200,7 +200,7 @@ export async function fillApplicationForm(input: {
     const looksLikeAccountPage = async () => {
       if (/recruiter|employer|dashboard|login|signin|sign-in|register/i.test(work.url())) return true;
       const body = (await work.locator("body").innerText().catch(() => "")).toLowerCase();
-      return /recruiter - dashboard|employer dashboard|paid job post|create an account|newsletter|subscribe/.test(body);
+      return /recruiter - dashboard|employer dashboard|paid job post/.test(body);
     };
 
     if (await looksLikeAccountPage()) {
