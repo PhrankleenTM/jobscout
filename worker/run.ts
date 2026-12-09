@@ -32,13 +32,32 @@ const clean = (s: string) =>
 
 const EMAIL = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i;
 const BAD_EMAIL = /example\.com|sentry|wixpress|domain\.com|yourdomain|email\.com|@2x|\.png|\.jpg|\.webp/i;
+const BOARD_DOMAIN = /(^|\.)(myjobmag|hotnigerianjobs|jobberman|indeed|linkedin|glassdoor)\.com$/i;
 
-/** The first usable application email on a listing page. */
-function findEmail(html: string): string | null {
+/** The best application email on a listing page.
+ *  Never the job board's own address, and it prefers one near apply wording. */
+function findEmail(html: string, pageUrl: string): string | null {
+  let pageHost = "";
+  try {
+    pageHost = new URL(pageUrl).hostname.replace(/^www\./, "");
+  } catch {
+    // No usable page URL.
+  }
   const decoded = html.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ");
   const mailto = [...html.matchAll(/mailto:([^"'?>\s]+)/gi)].map((m) => decodeURIComponent(m[1]));
   const plain = [...decoded.matchAll(new RegExp(EMAIL.source, "gi"))].map((m) => m[0]);
-  return [...mailto, ...plain].map((e) => e.trim().toLowerCase()).find((e) => !BAD_EMAIL.test(e)) ?? null;
+  const candidates = [...new Set([...mailto, ...plain].map((e) => e.trim().toLowerCase()))].filter((e) => !BAD_EMAIL.test(e));
+  const usable = candidates.filter((e) => {
+    const domain = e.split("@")[1] ?? "";
+    const ownPage = pageHost && (domain === pageHost || domain.endsWith(`.${pageHost}`) || pageHost.endsWith(`.${domain}`));
+    return !ownPage && !BOARD_DOMAIN.test(domain);
+  });
+  const score = (e: string) => {
+    const at = decoded.toLowerCase().indexOf(e);
+    const near = at < 0 ? "" : decoded.slice(Math.max(0, at - 200), at + 200).toLowerCase();
+    return (/send|submit|apply|application|resume|curriculum|\bcv\b|forward/.test(near) ? 2 : 0) + (/career|recruit|hr@|jobs@|talent/.test(e) ? 1 : 0);
+  };
+  return usable.sort((a, b) => score(b) - score(a))[0] ?? null;
 }
 
 /** A likely application or careers link on a listing page. */
@@ -239,7 +258,7 @@ async function main() {
         });
         if (!res.ok) continue;
         const html = await res.text();
-        const email = findEmail(html);
+        const email = findEmail(html, row.source_url);
         const link = email ? null : findApplyLink(html, row.source_url);
         if (email) {
           await withUser(async (db) => {

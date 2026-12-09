@@ -95,12 +95,27 @@ function valueFor(
 const APPLY_TEXT = /apply/i;
 
 const BAD_EMAIL = /example\.com|sentry|wixpress|domain\.com|yourdomain|email\.com|@2x|\.png|\.jpg|\.webp/i;
+const BOARD_DOMAIN = /(^|\.)(myjobmag|hotnigerianjobs|jobberman|indeed|linkedin|glassdoor)\.com$/i;
 
-function findEmail(html: string): string | null {
+function findEmail(html: string, pageUrl: string): string | null {
+  let pageHost = "";
+  try {
+    pageHost = new URL(pageUrl).hostname.replace(/^www\./, "");
+  } catch {
+    // No usable page URL.
+  }
   const decoded = html.replace(/<[^>]+>/g, " ");
   const mailto = [...html.matchAll(/mailto:([^"'?>\s]+)/gi)].map((m) => decodeURIComponent(m[1]));
   const plain = [...decoded.matchAll(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi)].map((m) => m[0]);
-  return [...mailto, ...plain].map((e) => e.trim().toLowerCase()).find((e) => !BAD_EMAIL.test(e)) ?? null;
+  return (
+    [...new Set([...mailto, ...plain].map((e) => e.trim().toLowerCase()))]
+      .filter((e) => !BAD_EMAIL.test(e))
+      .find((e) => {
+        const domain = e.split("@")[1] ?? "";
+        const ownPage = pageHost && (domain === pageHost || domain.endsWith(`.${pageHost}`) || pageHost.endsWith(`.${domain}`));
+        return !ownPage && !BOARD_DOMAIN.test(domain);
+      }) ?? null
+  );
 }
 
 /** True when the page tells the applicant to email the application. */
@@ -154,7 +169,7 @@ export async function fillApplicationForm(input: {
     const readEmailPath = async (): Promise<string | null> => {
       const html = await pageHtml();
       const body = await work.locator("body").innerText().catch(() => "");
-      const email = findEmail(html);
+      const email = findEmail(html, work.url());
       return email && isEmailApplication(body, email) ? email : null;
     };
 
