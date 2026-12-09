@@ -283,5 +283,14 @@ export const api = {
       body: JSON.stringify({ action }),
     }),
 
+  taskScreenshot: async (taskId: string): Promise<Blob> => {
+    if (!BASE) throw new Error("The API address is not configured.");
+    const res = await fetch(`${BASE}/api/apply-tasks/${taskId}/screenshot`, {
+      headers: { authorization: `Bearer ${await token()}` },
+    });
+    if (!res.ok) throw new Error("The screenshot is not ready yet.");
+    return await res.blob();
+  },
+
   scanNow: () => request<{ ok: true }>("/api/scan", { method: "POST" }),
 };

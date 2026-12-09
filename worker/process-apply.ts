@@ -88,7 +88,7 @@ try {
       const status = result.status === "blocked" ? "blocked" : result.submitted ? "submitted" : "filled";
       counts[status === "submitted" ? "submitted" : status === "blocked" ? "blocked" : "filled"]++;
       await withUser((db) =>
-        db.query("update apply_tasks set status = $2, report = $3::jsonb, updated_at = now() where id = $1", [
+        db.query("update apply_tasks set status = $2, report = $3::jsonb, screenshot = $4, updated_at = now() where id = $1", [
           task.id,
           status,
           JSON.stringify({
@@ -98,6 +98,7 @@ try {
             skipped: result.skipped,
             pageText: result.pageText,
           }),
+          result.screenshot ?? null,
         ]),
       );
     } catch (error) {

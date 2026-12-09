@@ -160,6 +160,7 @@ function Scout() {
   const [tasks, setTasks] = useState<ApplyTask[]>([]);
   const [scanning, setScanning] = useState(false);
   const [scanMessage, setScanMessage] = useState("");
+  const [preview, setPreview] = useState<{ taskId: string; url: string } | null>(null);
   const skipSave = useRef(true);
 
   useEffect(() => {
@@ -441,6 +442,19 @@ function Scout() {
     }
   };
 
+  const showPreview = async (task: ApplyTask) => {
+    try {
+      const blob = await api.taskScreenshot(task.id);
+      const url = URL.createObjectURL(blob);
+      setPreview((old) => {
+        if (old) URL.revokeObjectURL(old.url);
+        return { taskId: task.id, url };
+      });
+    } catch (e) {
+      setJobsError(e instanceof Error ? e.message : "The filled form could not be loaded.");
+    }
+  };
+
   const formTask = (job: FoundJob) => {
     const url = job.apply_url ?? job.source_url;
     if (/indeed\.com|jobberman\.com/i.test(url) || /Indeed|Jobberman/i.test(job.source)) {
@@ -461,7 +475,9 @@ function Scout() {
     if (task.status === "filled") {
       return (
         <>
-          <p className="hint">Form filled. Open the page, check it, then approve to submit.</p>
+          <p className="hint">Form filled. Look at the filled form, then approve to submit.</p>
+          <button type="button" onClick={() => showPreview(task)}>Show filled form</button>
+          {preview?.taskId === task.id && <img className="form-shot" src={preview.url} alt="Filled application form" />}
           <button type="button" className="primary" onClick={() => approveTask(task)}>Approve and submit</button>
         </>
       );

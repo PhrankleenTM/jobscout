@@ -818,6 +818,18 @@ app.post("/api/scan", async (c) => {
   return result.ok ? c.json({ ok: true }) : c.json({ error: result.error }, 502);
 });
 
+app.get("/api/apply-tasks/:taskId/screenshot", async (c) => {
+  const id = c.get("claims").sub;
+  const row = await withUser(id, (db) =>
+    db.query("select screenshot from apply_tasks where id = $1 and user_id = $2", [c.req.param("taskId"), id]),
+  );
+  const image = row.rows[0]?.screenshot as Buffer | undefined;
+  if (!image) return c.json({ error: "No screenshot for that task" }, 404);
+  return new Response(new Uint8Array(image), {
+    headers: { "content-type": "image/png", "cache-control": "private, max-age=60" },
+  });
+});
+
 app.onError((error, c) => {
   console.error(error);
   return c.json({ error: "Something went wrong" }, 500);

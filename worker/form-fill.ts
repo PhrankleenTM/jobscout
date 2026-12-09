@@ -16,6 +16,7 @@ export interface FillResult {
   skipped: { field: string; reason: string }[];
   submitted: boolean;
   pageText?: string;
+  screenshot?: Buffer;
 }
 
 const CHROME = [
@@ -196,6 +197,8 @@ export async function fillApplicationForm(input: {
         result.skipped.push({ field: label, reason: error instanceof Error ? error.message.slice(0, 80) : "Could not fill" });
       }
     }
+
+    result.screenshot = await work.screenshot({ fullPage: true }).catch(() => undefined);
 
     if (input.allowSubmit) {
       const submit = work.locator('button[type="submit"], input[type="submit"]').first();
