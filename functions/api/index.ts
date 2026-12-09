@@ -687,7 +687,7 @@ app.post("/api/telegram/webhook", async (c) => {
   if (update.message) {
     const text = update.message.text ?? "";
     if (/^\/scan\b/i.test(text)) {
-      const started = await dispatchScan();
+      const started = await dispatchWorkflow("scout.yml");
       await sendTelegram(started.ok ? "Scan started. New jobs will appear shortly." : started.error ?? "The scan could not be started.").catch(() => {});
     } else {
       await sendTelegram("Job Scout is connected. Send /scan to look for jobs now. Approvals arrive here.").catch(() => {});
@@ -758,6 +758,7 @@ app.post("/api/apply-tasks", async (c) => {
     );
     return inserted.rows[0];
   });
+  if (task.status === "queued") await dispatchWorkflow("apply.yml");
   return c.json({ task });
 });
 
@@ -783,13 +784,13 @@ app.patch("/api/apply-tasks/:taskId", async (c) => {
   return c.json({ task: row });
 });
 
-/** Starts the scout workflow on GitHub. Used by the app button and the Telegram /scan command. */
-async function dispatchScan(): Promise<{ ok: boolean; error?: string }> {
+/** Starts a workflow on GitHub. Used by Scan now, the form queue and Telegram /scan. */
+async function dispatchWorkflow(workflow: "scout.yml" | "apply.yml"): Promise<{ ok: boolean; error?: string }> {
   const token = process.env.GITHUB_DISPATCH_TOKEN;
-  if (!token) return { ok: false, error: "Scan now is not set up yet." };
+  if (!token) return { ok: false, error: "This is not set up yet." };
   const repo = process.env.GITHUB_REPO ?? "PhrankleenTM/jobscout";
   try {
-    const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/scout.yml/dispatches`, {
+    const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${token}`,
@@ -813,7 +814,7 @@ async function dispatchScan(): Promise<{ ok: boolean; error?: string }> {
 }
 
 app.post("/api/scan", async (c) => {
-  const result = await dispatchScan();
+  const result = await dispatchWorkflow("scout.yml");
   return result.ok ? c.json({ ok: true }) : c.json({ error: result.error }, 502);
 });
 

@@ -456,7 +456,8 @@ function Scout() {
     if (!task) {
       return <button type="button" onClick={() => queueForm(job)}>Fill form for me</button>;
     }
-    if (task.status === "queued" || task.status === "running") return <p className="hint">Filling your form, one moment...</p>;
+    if (task.status === "queued") return <p className="hint">Queued. The form worker will open it shortly.</p>;
+    if (task.status === "running") return <p className="hint">Filling your form, one moment...</p>;
     if (task.status === "filled") {
       return (
         <>

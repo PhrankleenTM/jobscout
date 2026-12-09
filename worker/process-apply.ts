@@ -49,7 +49,7 @@ try {
        join applications a on a.id = t.application_id
        join preferences p on p.user_id = t.user_id
        where t.user_id = $1 and t.status in ('queued', 'approved')
-       order by t.created_at limit 2`,
+       order by t.created_at limit 5`,
       [userId],
     );
     return rows.rows;
