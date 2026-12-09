@@ -91,7 +91,7 @@ function valueFor(
   return { reason: "No safe answer known" };
 }
 
-const APPLY_TEXT = /^(apply|apply now|apply for this job|apply online|easy apply|apply here)$/i;
+const APPLY_TEXT = /apply/i;
 
 export async function fillApplicationForm(input: {
   url: string;
@@ -145,6 +145,7 @@ export async function fillApplicationForm(input: {
       const filled: { field: string; value: string }[] = [];
       const skipped: { field: string; reason: string }[] = [];
       for (const frame of work.frames()) {
+        try {
         const fields = frame.locator("input, textarea, select");
         const count = await fields.count();
         for (let i = 0; i < count; i++) {
@@ -184,6 +185,9 @@ export async function fillApplicationForm(input: {
             skipped.push({ field: label, reason: error instanceof Error ? error.message.slice(0, 80) : "Could not fill" });
           }
         }
+        } catch {
+          continue;
+        }
       }
       return { filled, skipped };
     };
@@ -194,9 +198,17 @@ export async function fillApplicationForm(input: {
       return (await work.locator('input[name*="cover" i], input[id*="cover" i], input[placeholder*="cover" i], input[name*="message" i]').count()) > 0;
     };
     const looksLikeAccountPage = async () => {
+      if (/recruiter|employer|dashboard|login|signin|sign-in|register/i.test(work.url())) return true;
       const body = (await work.locator("body").innerText().catch(() => "")).toLowerCase();
-      return /recruiter|employer dashboard|post a job|paid job|create an account|sign in|newsletter|subscribe/.test(body);
+      return /recruiter - dashboard|employer dashboard|paid job post|create an account|newsletter|subscribe/.test(body);
     };
+
+    if (await looksLikeAccountPage()) {
+      result.status = "blocked";
+      result.reason = "That page is an account or dashboard page, not an application form.";
+      result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
+      return result;
+    }
 
     let followedApply = false;
     let outcome = (await hasStrongField()) ? await fillFields() : { filled: [], skipped: [] };
