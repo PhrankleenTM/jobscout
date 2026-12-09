@@ -586,7 +586,10 @@ app.post("/api/applications/:applicationId/send", async (c) => {
   if (!loaded.test_mode) {
     const listing = `${loaded.title} ${loaded.description} ${loaded.source_url}`.toLowerCase();
     if (!listing.includes(String(loaded.email_to).toLowerCase())) {
-      return c.json({ error: "The employer email does not appear in the listing, so it is not safe to send." }, 400);
+      return c.json(
+        { error: `The saved email (${loaded.email_to}) is not recorded in the listing text, so nothing was sent.` },
+        400,
+      );
     }
   }
 

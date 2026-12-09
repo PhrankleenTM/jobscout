@@ -701,9 +701,12 @@ function Scout() {
                             </>
                           )}
                           {job.application_status === "approved" && job.apply_email && (
-                            <button type="button" className="primary" disabled={sending.includes(job.application_id as string)} onClick={() => sendApp(job)}>
-                              {sending.includes(job.application_id as string) ? "Sending..." : "Send application"}
-                            </button>
+                            <>
+                              <p className="hint">Application email: {job.apply_email}</p>
+                              <button type="button" className="primary" disabled={sending.includes(job.application_id as string)} onClick={() => sendApp(job)}>
+                                {sending.includes(job.application_id as string) ? "Sending..." : "Send application"}
+                              </button>
+                            </>
                           )}
                           {job.application_status === "approved" && !job.apply_email && (
                             <>
