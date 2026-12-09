@@ -148,3 +148,7 @@ pre { margin:8px 0 0; max-height:260px; overflow:auto; white-space:pre-wrap; ove
 /* Keep the primary action readable inside action rows, in both themes */
 .actions .primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent) }
 .actions .primary:disabled { opacity:.6; cursor:default }
+
+/* Scan now and new-job badge */
+.scan-now { margin-left:auto; flex:none }
+.badge-new { background:var(--soft); color:var(--accent); border-radius:8px; padding:2px 7px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.4px }

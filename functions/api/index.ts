@@ -280,7 +280,7 @@ app.get("/api/jobs", async (c) => {
     db.query(
       `select j.id, j.source, j.source_url, j.title, j.company, j.location, j.work_mode, j.posted_at, j.deadline,
               j.monthly_salary, j.status, j.reject_reasons, j.score, j.score_reasons,
-              j.apply_method, j.apply_email, j.apply_url,
+              j.apply_method, j.apply_email, j.apply_url, j.found_at,
               f.verdict as feedback_verdict, f.reasons as feedback_reasons, f.note as feedback_note,
               a.id as application_id, a.status as application_status, a.error as application_error,
               a.cover_letter, a.email_subject, a.email_body, a.cv_file_id
@@ -289,7 +289,7 @@ app.get("/api/jobs", async (c) => {
        left join applications a on a.job_id = j.id and a.user_id = j.user_id
        where j.user_id = $1 and j.status in ('new', 'review', 'shortlisted')
          and (j.posted_at is null or j.posted_at >= current_date - 14)
-       order by j.score desc nulls last, j.posted_at desc nulls last, j.found_at desc
+       order by (j.found_at > now() - interval '1 day') desc, j.score desc nulls last, j.posted_at desc nulls last, j.found_at desc
        limit 60`,
       [id],
     ),
@@ -773,6 +773,34 @@ app.patch("/api/apply-tasks/:taskId", async (c) => {
   });
   if (!row) return c.json({ error: "That task cannot do that right now." }, 400);
   return c.json({ task: row });
+});
+
+app.post("/api/scan", async (c) => {
+  const token = process.env.GITHUB_DISPATCH_TOKEN;
+  if (!token) return c.json({ error: "Scan now is not set up yet." }, 503);
+  const repo = process.env.GITHUB_REPO ?? "PhrankleenTM/jobscout";
+  try {
+    const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/scout.yml/dispatches`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+        "content-type": "application/json",
+        "user-agent": "job-scout",
+      },
+      body: JSON.stringify({ ref: "main" }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) {
+      console.error("scan dispatch failed", res.status);
+      return c.json({ error: "The scan could not be started. Try again." }, 502);
+    }
+    return c.json({ ok: true });
+  } catch (error) {
+    console.error("scan dispatch error", error);
+    return c.json({ error: "The scan could not be started. Try again." }, 502);
+  }
 });
 
 app.onError((error, c) => {

@@ -58,6 +58,7 @@ export interface FoundJob {
   apply_method: string;
   apply_email: string | null;
   apply_url: string | null;
+  found_at: string;
 }
 
 export interface ApplicationSummary {
@@ -281,4 +282,6 @@ export const api = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ action }),
     }),
+
+  scanNow: () => request<{ ok: true }>("/api/scan", { method: "POST" }),
 };

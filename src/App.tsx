@@ -155,6 +155,8 @@ function Scout() {
   const [sending, setSending] = useState<string[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [tasks, setTasks] = useState<ApplyTask[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [scanMessage, setScanMessage] = useState("");
   const skipSave = useRef(true);
 
   useEffect(() => {
@@ -437,6 +439,16 @@ function Scout() {
   };
 
   const formTask = (job: FoundJob) => {
+    const url = job.apply_url ?? job.source_url;
+    if (/indeed\.com|jobberman\.com/i.test(url) || /Indeed|Jobberman/i.test(job.source)) {
+      const site = /Indeed/i.test(`${job.source} ${url}`) ? "Indeed" : "Jobberman";
+      return (
+        <>
+          <p className="hint">Apply yourself on {site}. The agent will not automate it.</p>
+          <a className="button" href={url} target="_blank" rel="noreferrer">Open listing</a>
+        </>
+      );
+    }
     const task = tasks.find((t) => t.application_id === job.application_id);
     if (!task) {
       return <button type="button" onClick={() => queueForm(job)}>Fill form for me</button>;
@@ -458,6 +470,20 @@ function Scout() {
         <button type="button" onClick={() => retryTask(task)}>Try again</button>
       </>
     );
+  };
+
+  const scanNow = async () => {
+    if (scanning) return;
+    setScanning(true);
+    setScanMessage("");
+    try {
+      await api.scanNow();
+      setScanMessage("Scan started. New jobs will appear here in a few minutes.");
+    } catch (e) {
+      setScanMessage(e instanceof Error ? e.message : "The scan could not be started.");
+    } finally {
+      setScanning(false);
+    }
   };
 
   const refreshApps = async () => {
@@ -560,13 +586,18 @@ function Scout() {
                   <h2>Found for you</h2>
                   <p className="hint">{jobs.length ? `${jobs.length} fresh listings from your sources.` : "Nothing yet. The scout runs once a day."}</p>
                 </div>
+                <button className="link scan-now" type="button" onClick={scanNow} disabled={scanning}>
+                  {scanning ? "Starting..." : "Scan now"}
+                </button>
               </div>
+              {scanMessage && <p className="hint">{scanMessage}</p>}
               {jobsError && <p className="error" role="alert">{jobsError}</p>}
               {jobs.map((job) => (
                 <article className="job-row" key={job.id}>
                   <div>
                     <div className="row">
                       <b>{job.title}</b>
+                      {Date.now() - Date.parse(job.found_at) < 86_400_000 && <span className="badge-new">New</span>}
                       {job.score !== null && <span className={`score ${job.status}`}>{job.score}</span>}
                     </div>
                     <p className="hint">
