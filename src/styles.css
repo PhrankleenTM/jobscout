@@ -164,6 +164,6 @@ pre { margin:8px 0 0; max-height:260px; overflow:auto; white-space:pre-wrap; ove
 /* Sent application */
 .sent-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
 .sent-pill { display:inline-flex; align-items:center; gap:6px; background:var(--good-soft); color:var(--good); border-radius:999px; padding:6px 14px; font-weight:700; font-size:13px }
-.sent-pill::before { content:"?"; font-weight:700 }
+.sent-pill::before { content:"\2713"; font-weight:700 }
 .sent-row button { padding:6px 14px; border-radius:999px; border:1.5px solid var(--accent); background:transparent; color:var(--accent); font-weight:600; font-size:13px; transition:background .15s ease, color .15s ease }
 .sent-row button:hover { background:var(--accent); color:var(--on-accent) }
