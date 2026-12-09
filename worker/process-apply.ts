@@ -85,6 +85,28 @@ try {
         allowSubmit: submit,
       });
 
+      if (result.status === "email" && result.email) {
+        counts.blocked++;
+        await withUser(async (db) => {
+          await db.query(
+            `update jobs set apply_email = $2, apply_method = 'email',
+               description = description || $3, updated_at = now()
+             where id = $1 and user_id = $4`,
+            [task.job_id, result.email, `\n\nApplication contact from the listing page: ${result.email}`, userId],
+          );
+          await db.query(
+            `update applications set email_to = $2, updated_at = now()
+             where job_id = $1 and user_id = $3 and email_to is null`,
+            [task.job_id, result.email, userId],
+          );
+          await db.query(
+            `update apply_tasks set status = 'blocked', screenshot = null, report = $2::jsonb, updated_at = now() where id = $1`,
+            [task.id, JSON.stringify({ reason: `This listing asks for an email application. I saved ${result.email} to the job.` })],
+          );
+        });
+        continue;
+      }
+
       const status = result.status === "blocked" ? "blocked" : result.submitted ? "submitted" : "filled";
       counts[status === "submitted" ? "submitted" : status === "blocked" ? "blocked" : "filled"]++;
       await withUser((db) =>

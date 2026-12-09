@@ -9,9 +9,10 @@ export interface FormDraft {
 }
 
 export interface FillResult {
-  status: "filled" | "blocked";
+  status: "filled" | "blocked" | "email";
   reason?: string;
   url: string;
+  email?: string;
   filled: { field: string; value: string }[];
   skipped: { field: string; reason: string }[];
   submitted: boolean;
@@ -93,6 +94,23 @@ function valueFor(
 
 const APPLY_TEXT = /apply/i;
 
+const BAD_EMAIL = /example\.com|sentry|wixpress|domain\.com|yourdomain|email\.com|@2x|\.png|\.jpg|\.webp/i;
+
+function findEmail(html: string): string | null {
+  const decoded = html.replace(/<[^>]+>/g, " ");
+  const mailto = [...html.matchAll(/mailto:([^"'?>\s]+)/gi)].map((m) => decodeURIComponent(m[1]));
+  const plain = [...decoded.matchAll(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi)].map((m) => m[0]);
+  return [...mailto, ...plain].map((e) => e.trim().toLowerCase()).find((e) => !BAD_EMAIL.test(e)) ?? null;
+}
+
+/** True when the page tells the applicant to email the application. */
+function isEmailApplication(body: string, email: string): boolean {
+  const at = body.toLowerCase().indexOf(email.toLowerCase());
+  if (at < 0) return false;
+  const near = body.slice(Math.max(0, at - 180), at + 180).toLowerCase();
+  return /send|submit|forward|email|apply/.test(near) && /application|\bcv\b|resume|curriculum/.test(near);
+}
+
 export async function fillApplicationForm(input: {
   url: string;
   prefs: Preferences;
@@ -133,10 +151,26 @@ export async function fillApplicationForm(input: {
       return null;
     };
 
+    const readEmailPath = async (): Promise<string | null> => {
+      const html = await pageHtml();
+      const body = await work.locator("body").innerText().catch(() => "");
+      const email = findEmail(html);
+      return email && isEmailApplication(body, email) ? email : null;
+    };
+
     let obstacle = await checkPage();
     if (obstacle) {
       result.status = "blocked";
       result.reason = obstacle;
+      return result;
+    }
+
+    const emailPath = await readEmailPath();
+    if (emailPath) {
+      result.status = "email";
+      result.email = emailPath;
+      result.reason = "This listing asks for an email application.";
+      result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
       return result;
     }
 
@@ -199,8 +233,8 @@ export async function fillApplicationForm(input: {
     };
     const looksLikeAccountPage = async () => {
       if (/recruiter|employer|dashboard|login|signin|sign-in|register/i.test(work.url())) return true;
-      const body = (await work.locator("body").innerText().catch(() => "")).toLowerCase();
-      return /recruiter - dashboard|employer dashboard|paid job post/.test(body);
+      const headings = (await work.locator("h1, h2").allTextContents().catch(() => [])).join(" ").toLowerCase();
+      return /recruiter|employer|dashboard|post a job|sign in|create an account/.test(headings);
     };
 
     if (await looksLikeAccountPage()) {
@@ -238,6 +272,14 @@ export async function fillApplicationForm(input: {
         if (obstacle) {
           result.status = "blocked";
           result.reason = obstacle;
+          return result;
+        }
+        const afterApplyEmail = await readEmailPath();
+        if (afterApplyEmail) {
+          result.status = "email";
+          result.email = afterApplyEmail;
+          result.reason = "This listing asks for an email application.";
+          result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
           return result;
         }
         if (await looksLikeAccountPage()) {
