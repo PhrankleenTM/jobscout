@@ -37,12 +37,15 @@ export function parseChannelPage(html: string, channel: string, roles: string[] 
     if (text.length < 20) continue;
     const when = block.match(/datetime="([^"]+)"/)?.[1];
     const hrefs = [...textMatch[1].matchAll(/href=["']([^"']+)["']/gi)].map((m) => decodeEntities(m[1]));
-    const external = hrefs.filter(
-      (href) => /^https?:\/\//i.test(href) && !/t\.me|telegram\.(me|org)|whatsapp\.com|facebook\.com|(twitter|x)\.com|instagram\.com/i.test(href),
+    const plainUrls = [...text.matchAll(/https?:\/\/[^\s<>()]+/gi)].map((m) => m[0].replace(/[.,;]+$/, ""));
+    const external = [...hrefs, ...plainUrls].filter(
+      (href) =>
+        /^https?:\/\//i.test(href) &&
+        !/t\.me|telegram\.(me|org)|whatsapp|wa\.me|facebook\.com|(twitter|x)\.com|instagram\.com|bit\.ly\/careerblog/i.test(href),
     );
-    const applyUrl =
-      external.find((href) => /(apply|job|career|vacanc|form|greenhouse|lever|workable|smartrecruiters|bamboohr|zoho|docs\.google\.com\/forms)/i.test(href)) ??
-      external[0];
+    const looksLikeJob = (href: string) =>
+      /(apply|job|career|vacanc|recruit|form|greenhouse|lever|workable|smartrecruiters|bamboohr|zoho|docs\.google\.com\/forms)/i.test(href);
+    const applyUrl = external.find(looksLikeJob) ?? external.find((href) => !/scholarshipregion|hoppertax/i.test(href)) ?? external[0];
     const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
     let title = lines[0] ?? "";
     if (!roleMatches(title, roles)) {

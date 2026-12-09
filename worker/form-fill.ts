@@ -107,8 +107,20 @@ export async function fillApplicationForm(input: {
     await page.goto(input.url, { waitUntil: "domcontentloaded", timeout: 45_000 });
     let work = page;
 
+    const pageHtml = async (): Promise<string> => {
+      for (let i = 0; i < 3; i++) {
+        try {
+          return await work.content();
+        } catch {
+          await work.waitForLoadState("domcontentloaded").catch(() => {});
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+        }
+      }
+      return "";
+    };
+
     const checkPage = async (): Promise<string | null> => {
-      const html = await work.content();
+      const html = await pageHtml();
       const body = await work.locator("body").innerText().catch(() => "");
       const captcha =
         /recaptcha|hcaptcha|cf-turnstile|g-recaptcha|are you (a )?human|verify you are human/i.test(html) ||
@@ -209,6 +221,7 @@ export async function fillApplicationForm(input: {
         const popup = await popupPromise;
         work = popup ?? work;
         await work.waitForLoadState("domcontentloaded").catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 1500));
         obstacle = await checkPage();
         if (obstacle) {
           result.status = "blocked";
