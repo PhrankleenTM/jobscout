@@ -6,9 +6,12 @@ import { authClient } from "./auth";
 import { checkJob, lagosDate, MAX_AGE_DAYS } from "./rules";
 import { REJECT_REASONS, type Feedback, type Job, type Preferences } from "./types";
 
-const TABS = ["Search", "About me", "Applying", "Applications", "Feedback"] as const;
+const TABS = ["Home", "Jobs", "Settings", "Applications"] as const;
 
 const ICONS = {
+  Home: "M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm5 12 4.5 4.5",
+  Jobs: "M4 8h16v12H4zM9 8V5h6v3M4 13h16",
+  Settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6",
   Search: "M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm5 12 4.5 4.5",
   "About me": "M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8ZM4.5 20a7.5 7.5 0 0 1 15 0",
   Applying: "M21 3 3 10.5l7 3 3 7L21 3ZM10 13.5 21 3",
@@ -140,7 +143,7 @@ const SOURCES = [
 function Scout() {
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [feedback, setFeedback] = useState<Feedback[]>([]);
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Search");
+  const [tab, setTab] = useState<(typeof TABS)[number]>("Home");
   const [saved, setSaved] = useState<"loading" | "saving" | "saved" | "error">("loading");
   const [loadError, setLoadError] = useState("");
   const [jobs, setJobs] = useState<FoundJob[]>([]);
@@ -577,7 +580,7 @@ function Scout() {
       </nav>
 
       <main key={tab}>
-        {tab === "Search" && (
+        {tab === "Jobs" && (
           <>
             <section className="card">
               <div className="card-head">
@@ -688,6 +691,12 @@ function Scout() {
                 </article>
               ))}
             </section>
+          </>
+        )}
+
+        {tab === "Home" && (
+          <>
+
             <Card icon="target" title="What you want" sub="The scout only hunts for these.">
               <Field label="Roles"><TagList id="role" placeholder="Add another role" suggestions={["Frontend developer", "Administrative officer", "Customer service", "Data entry", "Operations officer", "Teacher", "Solar technician"]} value={prefs.roles} onChange={(v) => set("roles", v)} /></Field>
               <Field label="Experience level"><Chips options={["Internship", "Graduate trainee", "Entry level", "Mid level", "Senior"] as const} value={prefs.levels} onChange={(v) => set("levels", v)} /></Field>
@@ -710,7 +719,7 @@ function Scout() {
           </>
         )}
 
-        {tab === "About me" && (
+        {tab === "Settings" && (
           <>
             <Card icon="About me" title="Contact">
               {text("fullName", "Full name")}
@@ -741,11 +750,7 @@ function Scout() {
                 onRemove={removeCv}
               />
             </Card>
-          </>
-        )}
-
-        {tab === "Applying" && (
-          <>
+            <h2 className="page-heading">Applying</h2>
             <Card icon="doc" title="How it writes">
               <Field label="Tone">
                 <div className="segmented">
@@ -841,6 +846,8 @@ function Scout() {
         )}
 
         {tab === "Applications" && (
+          <>
+
           <Card icon="Applications" title="Applications" sub="Prepared, approved, sent and their outcomes.">
             {appsError && <p className="error" role="alert">{appsError}</p>}
             {apps.length === 0 && <p className="hint">Nothing yet. Prepare an application from the Search tab.</p>}
@@ -867,11 +874,8 @@ function Scout() {
               </article>
             ))}
           </Card>
-        )}
-
-        {tab === "Feedback" && (
-          <>
-            <p className="notice">These three jobs are made-up examples. They show how your settings filter listings and how you'll rate real ones.</p>
+            <h2 className="page-heading">Feedback</h2>
+<p className="notice">These three jobs are made-up examples. They show how your settings filter listings and how you'll rate real ones.</p>
             {EXAMPLES.map((job) => {
               const v = checkJob(job, prefs);
               const f = feedback.find((x) => x.jobId === job.id);
@@ -903,6 +907,8 @@ function Scout() {
             })}
           </>
         )}
+
+        
 
         <footer>
           {saved === "saving" && "Saving to your account..."}
