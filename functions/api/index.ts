@@ -294,6 +294,10 @@ app.get("/api/jobs", async (c) => {
            where done.job_id = j.id and done.user_id = j.user_id
              and done.status in ('sent', 'replied', 'interview', 'offer', 'rejected')
          )
+         and not exists (
+           select 1 from feedback hidden
+           where hidden.job_id = j.id and hidden.user_id = j.user_id and hidden.verdict = 'no'
+         )
        order by (j.found_at > now() - interval '1 day') desc, j.score desc nulls last, j.posted_at desc nulls last, j.found_at desc
        limit 60`,
       [id],
@@ -857,6 +861,29 @@ app.get("/api/jobs/skipped", async (c) => {
     ),
   );
   return c.json({ jobs: rows.rows });
+});
+
+app.get("/api/jobs/dismissed", async (c) => {
+  const id = c.get("claims").sub;
+  const rows = await withUser(id, (db) =>
+    db.query(
+      `select j.id, j.source, j.source_url, j.title, j.company, j.location, j.work_mode, j.posted_at, j.deadline,
+              j.monthly_salary, j.status, j.reject_reasons, j.score, j.score_reasons,
+              j.apply_method, j.apply_email, j.apply_url, j.found_at,
+              f.verdict as feedback_verdict, f.reasons as feedback_reasons, f.note as feedback_note
+       from jobs j join feedback f on f.job_id = j.id and f.user_id = j.user_id
+       where j.user_id = $1 and f.verdict = 'no'
+       order by f.created_at desc limit 100`,
+      [id],
+    ),
+  );
+  return c.json({ jobs: rows.rows });
+});
+
+app.delete("/api/feedback/:jobId", async (c) => {
+  const id = c.get("claims").sub;
+  await withUser(id, (db) => db.query("delete from feedback where job_id = $1 and user_id = $2", [c.req.param("jobId"), id]));
+  return c.json({ ok: true });
 });
 
 app.post("/api/jobs/:jobId/override", async (c) => {

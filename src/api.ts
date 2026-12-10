@@ -190,6 +190,10 @@ export const api = {
 
   skippedJobs: () => request<{ jobs: FoundJob[] }>("/api/jobs/skipped"),
 
+  dismissedJobs: () => request<{ jobs: FoundJob[] }>("/api/jobs/dismissed"),
+
+  clearFeedback: (jobId: string) => request<{ ok: true }>(`/api/feedback/${jobId}`, { method: "DELETE" }),
+
   overrideJob: (jobId: string) =>
     request<{ job: { id: string; status: string } }>(`/api/jobs/${jobId}/override`, { method: "POST" }),
 

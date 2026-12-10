@@ -34,6 +34,49 @@ function Icon({ name }: { name: keyof typeof ICONS }) {
   );
 }
 
+const STATUS_LABELS: Record<string, string> = {
+  draft: "Draft",
+  approved: "Approved",
+  sending: "Sending",
+  sent: "Sent",
+  replied: "Replied",
+  interview: "Interview",
+  offer: "Offer",
+  rejected: "Rejected",
+  skipped: "Skipped",
+  queued: "Queued",
+  running: "Filling",
+  filled: "Form filled",
+  submitting: "Submitting",
+  submitted: "Submitted",
+  blocked: "Needs you",
+  failed: "Failed",
+};
+
+const STATUS_TONES: Record<string, string> = {
+  draft: "muted",
+  skipped: "muted",
+  queued: "muted",
+  approved: "accent",
+  sending: "accent",
+  replied: "accent",
+  interview: "accent",
+  running: "accent",
+  submitting: "accent",
+  sent: "good",
+  filled: "good",
+  submitted: "good",
+  offer: "good",
+  rejected: "danger",
+  blocked: "danger",
+  failed: "danger",
+};
+
+function StatusBadge({ status, label }: { status: string; label?: string }) {
+  const tone = STATUS_TONES[status] ?? "muted";
+  return <span className={`status tone-${tone}`}>{label ?? STATUS_LABELS[status] ?? status}</span>;
+}
+
 const daysAgo = (n: number) => lagosDate(new Date(Date.now() - n * 86_400_000));
 
 /** The AI stores reasons as JSON text. Older rows may be plain text. */
@@ -160,6 +203,7 @@ function Scout() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [tasks, setTasks] = useState<ApplyTask[]>([]);
   const [skipped, setSkipped] = useState<FoundJob[]>([]);
+  const [dismissed, setDismissed] = useState<FoundJob[]>([]);
   const [scanning, setScanning] = useState(false);
   const [scanMessage, setScanMessage] = useState("");
   const [preview, setPreview] = useState<{ taskId: string; url: string } | null>(null);
@@ -250,6 +294,21 @@ function Scout() {
   }, []);
 
   useEffect(() => {
+    let alive = true;
+    api
+      .dismissedJobs()
+      .then((found) => {
+        if (alive) setDismissed(found.jobs);
+      })
+      .catch(() => {
+        if (alive) setJobsError("Could not load the jobs you dismissed.");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!prefs) return;
     if (skipSave.current) {
       skipSave.current = false;
@@ -330,6 +389,10 @@ function Scout() {
     );
     try {
       await api.saveFeedback(job.id, verdict, reasons, job.feedback_note ?? "");
+      if (verdict === "no") {
+        setDismissed((all) => [{ ...job, feedback_verdict: "no", feedback_reasons: reasons }, ...all.filter((j) => j.id !== job.id)]);
+        setJobs((all) => all.filter((j) => j.id !== job.id));
+      }
     } catch {
       setJobs(before);
       setJobsError("Your feedback could not be saved. Try again.");
@@ -455,6 +518,17 @@ function Scout() {
       setJobs(found.jobs);
     } catch (e) {
       setJobsError(e instanceof Error ? e.message : "That job could not be moved back to review.");
+    }
+  };
+
+  const bringBack = async (job: FoundJob) => {
+    try {
+      await api.clearFeedback(job.id);
+      setDismissed((all) => all.filter((j) => j.id !== job.id));
+      const found = await api.jobs();
+      setJobs(found.jobs);
+    } catch (e) {
+      setJobsError(e instanceof Error ? e.message : "That job could not be brought back.");
     }
   };
 
@@ -749,7 +823,7 @@ function Scout() {
                       <div className="prepared">
                         {job.application_status === "sent" ? (
                           <div className="sent-row">
-                            <span className="sent-pill">Application Sent</span>
+                            <StatusBadge status="sent" label="Application Sent" />
                             <button type="button" onClick={() => reapply(job)}>Reapply</button>
                           </div>
                         ) : (
@@ -797,7 +871,7 @@ function Scout() {
                           )}
                           {job.application_status === "approved" && !job.apply_email && formTask(job)}
                           {job.application_status && !["draft", "approved"].includes(job.application_status) && (
-                            <span className="verdict">{job.application_status}</span>
+                            <StatusBadge status={job.application_status} />
                           )}
                         </div>
                           </>
@@ -822,6 +896,23 @@ function Scout() {
                       <p className="verdict">{job.reject_reasons.join(", ") || "Rejected"}</p>
                     </div>
                     <button type="button" onClick={() => overrideJob(job)}>Override</button>
+                  </article>
+                ))}
+              </details>
+            </section>
+            <section className="card">
+              <details>
+                <summary>Not for me ({dismissed.length})</summary>
+                <p className="hint">Hidden from your list. Bring one back any time.</p>
+                {dismissed.length === 0 && <p className="hint">Nothing hidden.</p>}
+                {dismissed.map((job) => (
+                  <article className="job-row" key={job.id}>
+                    <div>
+                      <b>{job.title}</b>
+                      <p className="hint">{[job.company, job.location, job.posted_at].filter(Boolean).join(" · ")}</p>
+                      {(job.feedback_reasons ?? []).length > 0 && <p className="verdict">{(job.feedback_reasons ?? []).join(", ")}</p>}
+                    </div>
+                    <button type="button" onClick={() => bringBack(job)}>Bring back</button>
                   </article>
                 ))}
               </details>
@@ -1002,7 +1093,7 @@ function Scout() {
                   <p className="hint">
                     {[app.company, app.email_to, app.sent_at ? new Date(app.sent_at).toLocaleDateString() : null].filter(Boolean).join(" · ")}
                   </p>
-                  <p className="verdict">{app.status}</p>
+                  <StatusBadge status={app.status} />
                   {app.error && <p className="error">{app.error}</p>}
                   {["sent", "replied", "interview", "offer", "rejected"].includes(app.status) && (
                     <div className="chips">
