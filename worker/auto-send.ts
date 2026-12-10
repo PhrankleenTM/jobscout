@@ -89,8 +89,18 @@ try {
         continue;
       }
       const to = gate.settings.test_mode ? (gate.settings.test_email ?? gate.prefs.email) : row.email_to;
-      if (!to) {
+      const boardAddress = /@(myjobmag|hotnigerianjobs|jobberman|indeed|linkedin|glassdoor)\.com$/i.test(String(to ?? ""));
+      const validAddress = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(to ?? ""));
+      const ownAddress = !gate.settings.test_mode && String(to ?? "").toLowerCase() === String(gate.prefs.email).toLowerCase();
+      if (!to || !validAddress || boardAddress || ownAddress) {
         failed++;
+        await withUser((db) =>
+          db.query("update applications set error = $2, updated_at = now() where id = $1 and user_id = $3", [
+            row.id,
+            "The recipient address was not safe, so nothing was sent.",
+            userId,
+          ]),
+        );
         continue;
       }
       if (!gate.settings.test_mode) {

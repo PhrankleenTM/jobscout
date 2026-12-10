@@ -165,6 +165,7 @@ function Scout() {
   const [preview, setPreview] = useState<{ taskId: string; url: string } | null>(null);
   const [queueing, setQueueing] = useState<string[]>([]);
   const [appFilter, setAppFilter] = useState<string>("all");
+  const [jobFilter, setJobFilter] = useState<string>("all");
   const skipSave = useRef(true);
 
   useEffect(() => {
@@ -427,7 +428,7 @@ function Scout() {
     if (!job.application_id) return;
     try {
       await api.markApplied(job.application_id);
-      setJobs((all) => all.map((j) => (j.application_id === job.application_id ? { ...j, application_status: "sent" } : j)));
+      setJobs((all) => all.filter((j) => j.application_id !== job.application_id));
       await refreshApps();
     } catch (e) {
       setJobsError(e instanceof Error ? e.message : "That could not be marked as applied.");
@@ -438,7 +439,8 @@ function Scout() {
     if (!job.application_id) return;
     try {
       await api.reapply(job.application_id);
-      setJobs((all) => all.map((j) => (j.application_id === job.application_id ? { ...j, application_status: "draft" } : j)));
+      const found = await api.jobs();
+      setJobs(found.jobs);
       await refreshApps();
     } catch (e) {
       setJobsError(e instanceof Error ? e.message : "That application could not be reset.");
@@ -591,7 +593,7 @@ function Scout() {
     setJobsError("");
     try {
       const result = await api.sendApplication(applicationId);
-      setJobs((all) => all.map((j) => (j.application_id === applicationId ? { ...j, application_status: "sent" } : j)));
+      setJobs((all) => all.filter((j) => j.application_id !== applicationId));
       setJobsError(`Sent to ${result.to}${result.testMode ? " (test mode, not the employer)" : ""}.`);
       await refreshApps();
     } catch (e) {
@@ -628,6 +630,17 @@ function Scout() {
 
   const shownApps = appFilter === "all" ? apps : apps.filter((app) => app.status === appFilter);
   const appCount = (status: string) => apps.filter((app) => app.status === status).length;
+
+  const jobGroup = (job: FoundJob) => {
+    const task = tasks.find((t) => t.application_id === job.application_id);
+    if (task && (task.status === "blocked" || task.status === "failed")) return "Needs you";
+    if (job.application_status && ["draft", "approved", "sending"].includes(job.application_status)) return "In progress";
+    if (job.status === "review") return "Review";
+    return "New";
+  };
+  const JOB_GROUPS = ["New", "Review", "In progress", "Needs you"] as const;
+  const shownJobs = jobFilter === "all" ? jobs : jobs.filter((job) => jobGroup(job) === jobFilter);
+  const jobCount = (group: string) => jobs.filter((job) => jobGroup(job) === group).length;
 
   return (
     <div className="app">
@@ -672,8 +685,17 @@ function Scout() {
                 </button>
               </div>
               {scanMessage && <p className="hint">{scanMessage}</p>}
+              <div className="chips">
+                <button type="button" className="chip" aria-pressed={jobFilter === "all"} onClick={() => setJobFilter("all")}>All open ({jobs.length})</button>
+                {JOB_GROUPS.map((group) => (
+                  <button type="button" key={group} className="chip" aria-pressed={jobFilter === group} onClick={() => setJobFilter(group)}>
+                    {group} ({jobCount(group)})
+                  </button>
+                ))}
+              </div>
               {jobsError && <p className="error" role="alert">{jobsError}</p>}
-              {jobs.map((job) => (
+              {jobs.length > 0 && shownJobs.length === 0 && <p className="hint">No open jobs in that group.</p>}
+              {shownJobs.map((job) => (
                 <article className="job-row" key={job.id}>
                   <div>
                     <div className="row">

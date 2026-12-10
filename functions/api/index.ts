@@ -289,6 +289,11 @@ app.get("/api/jobs", async (c) => {
        left join applications a on a.job_id = j.id and a.user_id = j.user_id
        where j.user_id = $1 and j.status in ('new', 'review', 'shortlisted')
          and (j.posted_at is null or j.posted_at >= current_date - 14)
+         and not exists (
+           select 1 from applications done
+           where done.job_id = j.id and done.user_id = j.user_id
+             and done.status in ('sent', 'replied', 'interview', 'offer', 'rejected')
+         )
        order by (j.found_at > now() - interval '1 day') desc, j.score desc nulls last, j.posted_at desc nulls last, j.found_at desc
        limit 60`,
       [id],
@@ -583,6 +588,13 @@ app.post("/api/applications/:applicationId/send", async (c) => {
 
   const to = loaded.test_mode ? (loaded.test_email ?? loaded.prefs.email) : loaded.email_to;
   if (!to) return c.json({ error: "No employer email address was found in this listing." }, 400);
+  const boardAddress = /@(myjobmag|hotnigerianjobs|jobberman|indeed|linkedin|glassdoor)\.com$/i.test(String(to));
+  const validAddress = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(to));
+  if (!validAddress) return c.json({ error: `That address does not look valid: ${to}` }, 400);
+  if (boardAddress) return c.json({ error: `That address belongs to a job board, not an employer: ${to}` }, 400);
+  if (!loaded.test_mode && String(to).toLowerCase() === String(loaded.prefs.email).toLowerCase()) {
+    return c.json({ error: "That is your own address, not the employer's." }, 400);
+  }
   if (!loaded.test_mode) {
     const listing = `${loaded.title} ${loaded.description} ${loaded.source_url}`.toLowerCase();
     if (!listing.includes(String(loaded.email_to).toLowerCase())) {

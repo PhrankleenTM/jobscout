@@ -75,6 +75,7 @@ const KIND = (job: JobInput) => {
   const text = `${job.title} ${job.description}`.toLowerCase();
   if (/teach|tutor|lectur|education|english/.test(text)) return "teaching";
   if (/customer (service|support|care)|call cent|front desk|reception/.test(text)) return "customer support";
+  if (/\bsales\b|marketing|business development|account manager/.test(text)) return "sales";
   return "general";
 };
 
@@ -97,6 +98,7 @@ ${job.description.slice(0, 6000)}
 THIS JOB IS A ${kind.toUpperCase()} ROLE.
 Rules for this kind:
 - Customer support roles: give Benigle Technologies the title "Customer Service Representative".
+- Sales, marketing or business development roles: give Benigle Technologies the title "Sales Representative".
 - Every other role: give Benigle Technologies the title "Solar Installation Technician".
 - Teaching or English roles: present the applicant as a Physics Education graduate (B.Sc.Ed) and include TRCN. Include IELTS too.
 - Otherwise, include a certificate only when the advert asks for it and the applicant has it.
@@ -236,6 +238,7 @@ TASK
 List every claim in the draft that is not supported by the applicant facts, for example an invented employer, title, date, number, skill, tool, school, certificate or result.
 Do not flag:
 - A rephrase that keeps the same meaning.
+- The Benigle Technologies title being "Customer Service Representative" for support roles, "Sales Representative" for sales roles, or "Solar Installation Technician" for other roles.
 - The job title or company of the advertised job.
 - General statements like "I am interested in this role" that make no factual claim.
 If everything is supported, return an empty list.
