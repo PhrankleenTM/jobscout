@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import AuthScreen from "./AuthScreen";
 import CvUpload from "./CvUpload";
 import { api, EMPTY_PREFS, type ApplicationSummary, type ApplyTask, type Channel, type FoundJob, type Settings } from "./api";
+import { classifyApplyLink, type ApplyKind } from "../functions/api/lib/apply-kind";
 import { authClient } from "./auth";
 import { checkJob, lagosDate, MAX_AGE_DAYS } from "./rules";
 import { REJECT_REASONS, type Feedback, type Job, type Preferences } from "./types";
@@ -534,6 +535,11 @@ function Scout() {
 
   const queueForm = async (job: FoundJob) => {
     if (queueing.includes(job.id)) return;
+    const kind = applyKind(job);
+    if (kind.key === "board") {
+      setJobsError(`Apply yourself${kind.site ? ` on ${kind.site}` : ""}. The agent will not automate that site.`);
+      return;
+    }
     setQueueing((all) => [...all, job.id]);
     try {
       const { task } = await api.createApplyTask(job.id);
@@ -576,18 +582,12 @@ function Scout() {
     }
   };
 
-  const applyKind = (job: FoundJob): { key: "board" | "ats" | "form" | "listing"; label: string } => {
-    const url = job.apply_url ?? job.source_url;
-    const site = /Indeed/i.test(`${job.source} ${url}`) ? "Indeed" : /Jobberman/i.test(`${job.source} ${url}`) ? "Jobberman" : "";
-    if (/indeed\.com|jobberman\.com|linkedin\.com|glassdoor\.|t\.me\//i.test(url) || site) {
-      return { key: "board", label: `You must apply yourself${site ? ` on ${site}` : ""}. The agent will not automate it.` };
-    }
-    if (/greenhouse|lever\.co|workable|bamboohr|smartrecruiters|ashbyhq|zoho|forms\.gle|docs\.google\.com\/forms|myworkdayjobs|icims|jobvite|recruitee|teamtailor|breezy|jazzhr|workday|paylocity|ultipro/i.test(url)) {
-      return { key: "ats", label: "Direct application form. The agent can fill it." };
-    }
-    if (job.apply_method === "form") return { key: "form", label: "Direct application form. The agent can fill it." };
-    return { key: "listing", label: "Listing page. The agent will open it and follow its Apply button." };
-  };
+  const applyKind = (job: FoundJob): ApplyKind =>
+    classifyApplyLink({
+      url: job.apply_url ?? job.source_url,
+      source: job.source,
+      applyMethod: job.apply_method,
+    });
 
   const formTask = (job: FoundJob) => {
     const url = job.apply_url ?? job.source_url;
@@ -615,9 +615,16 @@ function Scout() {
     if (task.status === "queued") return <p className="hint">Queued. The form worker will open it shortly.</p>;
     if (task.status === "running") return <p className="hint">Filling your form, one moment...</p>;
     if (task.status === "filled") {
+      const skipped = task.report?.skipped ?? [];
       return (
         <>
           <p className="hint">Form filled. Look at the filled form, then approve to submit.</p>
+          {skipped.length > 0 && (
+            <p className="hint">
+              Check these fields before you approve: {skipped.map((field) => field.field).slice(0, 4).join("; ")}
+              {skipped.length > 4 ? " and more." : "."}
+            </p>
+          )}
           <button type="button" onClick={() => showPreview(task)}>Show filled form</button>
           {preview?.taskId === task.id && <img className="form-shot" src={preview.url} alt="Filled application form" />}
           <button type="button" className="primary" onClick={() => approveTask(task)}>Approve and submit</button>

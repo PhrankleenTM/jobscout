@@ -4,6 +4,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { attachDatabasePool } from "@neon/functions";
+import { classifyApplyLink } from "./lib/apply-kind";
 import { cvFileName, renderCv } from "./lib/pdf";
 import { sendMail } from "./lib/mail";
 import { answerCallback, editTelegram, sendTelegram, telegramConfigured } from "./lib/telegram";
@@ -761,8 +762,14 @@ app.post("/api/apply-tasks", async (c) => {
   if (loaded.status !== "approved") return c.json({ error: "Approve the application first." }, 400);
 
   const url = loaded.apply_url ?? loaded.source_url ?? "";
-  if (/indeed\.com|jobberman\.com/i.test(url) || /Indeed|Jobberman/.test(loaded.source)) {
-    return c.json({ error: "Do not automate Indeed or Jobberman. Open the listing and apply yourself, then mark it applied." }, 400);
+  const kind = classifyApplyLink({ url, source: loaded.source });
+  if (kind.key === "board") {
+    return c.json(
+      {
+        error: `${kind.site ?? "That site"} does not allow automated applications. Open the listing, apply yourself, then mark it applied.`,
+      },
+      400,
+    );
   }
 
   const task = await withUser(id, async (db) => {

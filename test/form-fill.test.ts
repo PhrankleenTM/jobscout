@@ -20,6 +20,11 @@ const prefs = {
   yearsExperience: "3",
   availability: "Immediately",
   expectedSalary: "180,000",
+  relocate: false,
+  jobTypes: ["Full-time", "Contract"],
+  workModes: ["On-site", "Hybrid", "Remote"],
+  locations: ["Lagos", "Anambra"],
+  roles: ["Frontend developer"],
 } as Preferences;
 
 const fixture = (name: string) => pathToFileURL(path.join(import.meta.dirname, "fixtures", name)).href;
@@ -84,4 +89,43 @@ test("stops on a login wall or CAPTCHA", async () => {
   const result = await fillApplicationForm({ url: fixture("login-captcha-form.html"), prefs, draft: { coverLetter: "Hi" } });
   assert.equal(result.status, "blocked");
   assert.match(result.reason ?? "", /CAPTCHA|login/i);
+});
+
+test("blocks a job board link before opening it", async () => {
+  const result = await fillApplicationForm({
+    url: "https://www.indeed.com/viewjob?jk=1",
+    prefs,
+    draft: { coverLetter: "Hi" },
+  });
+  assert.equal(result.status, "blocked");
+  assert.match(result.reason ?? "", /Indeed/i);
+});
+
+test("stops when the Apply button leads to a job board", async () => {
+  const result = await fillApplicationForm({
+    url: fixture("apply-to-board.html"),
+    prefs,
+    draft: { coverLetter: "Hi" },
+  });
+  assert.equal(result.status, "blocked");
+  assert.match(result.reason ?? "", /Indeed/i);
+});
+
+test("answers choice questions only from known preferences, then submits", async () => {
+  const result = await fillApplicationForm({
+    url: fixture("google-form.html"),
+    prefs,
+    draft: { coverLetter: "I would like this role." },
+    allowSubmit: true,
+  });
+  assert.equal(result.status, "filled");
+  assert.equal(result.submitted, true);
+  assert.match(result.reason ?? "", /confirmed/i);
+
+  const fields = result.filled.map((f) => `${f.field}: ${f.value}`).join(" | ");
+  assert.match(fields, /relocate.*no/i);
+  assert.match(fields, /experience.*3 or more/i);
+  assert.match(fields, /employment.*full time/i);
+  assert.doesNotMatch(fields, /authorized to work/i);
+  assert.ok(result.skipped.some((s) => /authorized to work/i.test(s.field)));
 });

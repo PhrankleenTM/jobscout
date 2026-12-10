@@ -5,6 +5,7 @@ import { Pool, type PoolClient } from "pg";
 import { gemini, geminiConfigured } from "./ai/gemini";
 import type { FeedbackExample, ScoreJob } from "./ai/types";
 import { sendTelegram, telegramConfigured } from "../functions/api/lib/telegram";
+import { classifyApplyLink } from "../functions/api/lib/apply-kind";
 import { checkJob, roleMatches } from "../src/rules";
 import type { Preferences } from "../src/types";
 import { hotNigerianJobs } from "./sources/hotnigerianjobs";
@@ -68,7 +69,7 @@ function findApplyLink(html: string, base: string): string | null {
     if (/facebook|twitter|linkedin|instagram|whatsapp|t\.me|mailto|javascript:/i.test(href)) continue;
     try {
       const url = new URL(href, base).toString();
-      if (/jobberman|indeed/i.test(url)) continue;
+      if (classifyApplyLink({ url }).key === "board") continue;
       return url;
     } catch {
       // Ignore malformed links.
