@@ -576,21 +576,26 @@ function Scout() {
     }
   };
 
+  const applyKind = (job: FoundJob): { key: "board" | "ats" | "form" | "listing"; label: string } => {
+    const url = job.apply_url ?? job.source_url;
+    const site = /Indeed/i.test(`${job.source} ${url}`) ? "Indeed" : /Jobberman/i.test(`${job.source} ${url}`) ? "Jobberman" : "";
+    if (/indeed\.com|jobberman\.com|linkedin\.com|glassdoor\.|t\.me\//i.test(url) || site) {
+      return { key: "board", label: `You must apply yourself${site ? ` on ${site}` : ""}. The agent will not automate it.` };
+    }
+    if (/greenhouse|lever\.co|workable|bamboohr|smartrecruiters|ashbyhq|zoho|forms\.gle|docs\.google\.com\/forms|myworkdayjobs|icims|jobvite|recruitee|teamtailor|breezy|jazzhr|workday|paylocity|ultipro/i.test(url)) {
+      return { key: "ats", label: "Direct application form. The agent can fill it." };
+    }
+    if (job.apply_method === "form") return { key: "form", label: "Direct application form. The agent can fill it." };
+    return { key: "listing", label: "Listing page. The agent will open it and follow its Apply button." };
+  };
+
   const formTask = (job: FoundJob) => {
     const url = job.apply_url ?? job.source_url;
-    if (/t\.me|telegram\./i.test(url)) {
+    const kind = applyKind(job);
+    if (kind.key === "board") {
       return (
         <>
-          <p className="hint">This Telegram post has no application link. Open it and apply yourself.</p>
-          <a className="button" href={job.source_url} target="_blank" rel="noreferrer">Open post</a>
-        </>
-      );
-    }
-    if (/indeed\.com|jobberman\.com/i.test(url) || /Indeed|Jobberman/i.test(job.source)) {
-      const site = /Indeed/i.test(`${job.source} ${url}`) ? "Indeed" : "Jobberman";
-      return (
-        <>
-          <p className="hint">Apply yourself on {site}. The agent will not automate it.</p>
+          <p className="hint">{kind.label}</p>
           <a className="button" href={url} target="_blank" rel="noreferrer">Open listing</a>
         </>
       );
@@ -599,9 +604,12 @@ function Scout() {
     if (!task) {
       const busy = queueing.includes(job.id);
       return (
-        <button type="button" onClick={() => queueForm(job)} disabled={busy}>
-          {busy ? "Adding to queue..." : "Fill form for me"}
-        </button>
+        <>
+          <p className="hint">{kind.label}</p>
+          <button type="button" onClick={() => queueForm(job)} disabled={busy}>
+            {busy ? "Adding to queue..." : "Fill form for me"}
+          </button>
+        </>
       );
     }
     if (task.status === "queued") return <p className="hint">Queued. The form worker will open it shortly.</p>;
