@@ -6,6 +6,7 @@ dist/
 *.log
 .DS_Store
 .neon/
+.neon
 
 .vercel
 out/
