@@ -5,6 +5,7 @@ import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } fro
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { attachDatabasePool } from "@neon/functions";
 import { classifyApplyLink } from "./lib/apply-kind";
+import { answerKey } from "./lib/answers";
 import { cvFileName, renderCv } from "./lib/pdf";
 import { sendMail } from "./lib/mail";
 import { answerCallback, editTelegram, sendTelegram, telegramConfigured } from "./lib/telegram";
@@ -131,10 +132,21 @@ app.get("/api/state", async (c) => {
       "select id, bucket, object_key, file_name, size_bytes, sha256, uploaded_at from cv_files where user_id = $1 and is_current limit 1",
       [id],
     );
+    const questions = await db.query(
+      `select q.id, q.job_id, q.question, q.context, q.answer_key, q.created_at,
+              j.title as job_title, j.company as company
+       from questions q
+       left join jobs j on j.id = q.job_id and j.user_id = q.user_id
+       where q.user_id = $1 and q.status = 'open'
+       order by q.created_at desc
+       limit 50`,
+      [id],
+    );
     return {
       preferences: prefs.rows[0]?.data ?? null,
       settings: settings.rows[0] ?? null,
       cv: cv.rows[0] ?? null,
+      questions: questions.rows,
     };
   });
 
@@ -147,6 +159,70 @@ app.get("/api/state", async (c) => {
     );
   }
   return c.json({ ...state, cvUrl });
+});
+
+app.get("/api/questions", async (c) => {
+  const id = c.get("claims").sub;
+  const questions = await withUser(id, (db) =>
+    db.query(
+      `select q.id, q.job_id, q.question, q.context, q.answer_key, q.created_at,
+              j.title as job_title, j.company as company
+       from questions q
+       left join jobs j on j.id = q.job_id and j.user_id = q.user_id
+       where q.user_id = $1 and q.status = 'open'
+       order by q.created_at desc
+       limit 50`,
+      [id],
+    ),
+  );
+  return c.json({ questions: questions.rows });
+});
+
+app.post("/api/questions/:questionId/answer", async (c) => {
+  const id = c.get("claims").sub;
+  const questionId = c.req.param("questionId");
+  const body = await c.req.json<{ answer?: string }>().catch(() => null);
+  const answer = body?.answer?.trim() ?? "";
+  if (!answer) return c.json({ error: "Type an answer first." }, 400);
+  if (answer.length > 2000) return c.json({ error: "That answer is too long." }, 400);
+
+  const saved = await withUser(id, async (db) => {
+    const found = await db.query(
+      "select id, job_id, question, answer_key from questions where id = $1 and user_id = $2",
+      [questionId, id],
+    );
+    const question = found.rows[0];
+    if (!question) return null;
+    const key = (question.answer_key as string | null) ?? answerKey(question.question);
+
+    await db.query(
+      `update questions set status = 'answered', answer = $3, answered_at = now()
+       where user_id = $1 and answer_key = $2 and status = 'open'`,
+      [id, key, answer],
+    );
+    await db.query(
+      `insert into saved_answers (user_id, answer_key, question, answer, updated_at)
+       values ($1, $2, $3, $4, now())
+       on conflict (user_id, answer_key) do update
+       set answer = excluded.answer, question = excluded.question, updated_at = now()`,
+      [id, key, question.question, answer],
+    );
+
+    let requeued = 0;
+    if (question.job_id) {
+      const tasks = await db.query(
+        `update apply_tasks set status = 'queued', updated_at = now()
+         where user_id = $1 and job_id = $2 and status in ('blocked', 'filled', 'failed')
+         returning id`,
+        [id, question.job_id],
+      );
+      requeued = tasks.rowCount ?? 0;
+    }
+    return { requeued };
+  });
+
+  if (!saved) return c.json({ error: "That question is no longer open." }, 404);
+  return c.json({ ok: true, requeued: saved.requeued });
 });
 
 app.put("/api/preferences", async (c) => {

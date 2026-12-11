@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import AuthScreen from "./AuthScreen";
 import CvUpload from "./CvUpload";
-import { api, EMPTY_PREFS, type ApplicationSummary, type ApplyTask, type Channel, type FoundJob, type Settings } from "./api";
+import { api, EMPTY_PREFS, type ApplicationSummary, type ApplyTask, type Channel, type FoundJob, type Question, type Settings } from "./api";
 import { classifyApplyLink, type ApplyKind } from "../functions/api/lib/apply-kind";
 import { authClient } from "./auth";
 import { checkJob, lagosDate, MAX_AGE_DAYS } from "./rules";
@@ -25,6 +25,7 @@ const ICONS = {
   shield: "M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6l-7-3Zm-3 9 2 2 4-4",
   link: "M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1m2 4a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1",
   doc: "M7 3h7l5 5v13H7V3Zm7 0v5h5M10 13h6M10 17h6",
+  question: "M9.5 9a2.8 2.8 0 1 1 4.5 2.2c-1 .8-2 1.2-2 2.8M12 18h.01",
 };
 
 function Icon({ name }: { name: keyof typeof ICONS }) {
@@ -203,6 +204,10 @@ function Scout() {
   const [sending, setSending] = useState<string[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [tasks, setTasks] = useState<ApplyTask[]>([]);
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
+  const [answerBusy, setAnswerBusy] = useState<string[]>([]);
+  const [answerError, setAnswerError] = useState("");
   const [skipped, setSkipped] = useState<FoundJob[]>([]);
   const [dismissed, setDismissed] = useState<FoundJob[]>([]);
   const [scanning, setScanning] = useState(false);
@@ -222,6 +227,7 @@ function Scout() {
         skipSave.current = true;
         setPrefs(state.preferences ?? EMPTY_PREFS);
         setSettings(state.settings);
+        setQuestions(state.questions ?? []);
         setSaved("saved");
       })
       .catch((e: unknown) => {
@@ -332,10 +338,16 @@ function Scout() {
       if (busy || document.visibilityState !== "visible") return;
       busy = true;
       try {
-        const [foundJobs, foundApps, foundTasks] = await Promise.all([api.jobs(), api.applications(), api.applyTasks()]);
+        const [foundJobs, foundApps, foundTasks, foundQuestions] = await Promise.all([
+          api.jobs(),
+          api.applications(),
+          api.applyTasks(),
+          api.questions(),
+        ]);
         setJobs(foundJobs.jobs);
         setApps(foundApps.applications);
         setTasks(foundTasks.tasks);
+        setQuestions(foundQuestions.questions);
       } catch {
         // A background refresh never replaces what is already on screen with an error.
       } finally {
@@ -530,6 +542,33 @@ function Scout() {
       setJobs(found.jobs);
     } catch (e) {
       setJobsError(e instanceof Error ? e.message : "That job could not be brought back.");
+    }
+  };
+
+  const saveAnswer = async (question: Question) => {
+    const answer = (answerDrafts[question.id] ?? "").trim();
+    if (!answer) {
+      setAnswerError("Type an answer first.");
+      return;
+    }
+    setAnswerError("");
+    setAnswerBusy((all) => [...all, question.id]);
+    try {
+      const result = await api.answerQuestion(question.id, answer);
+      setQuestions((all) => all.filter((q) => q.question !== question.question));
+      setAnswerDrafts((all) => {
+        const next = { ...all };
+        delete next[question.id];
+        return next;
+      });
+      if (result.requeued > 0) {
+        const found = await api.applyTasks();
+        setTasks(found.tasks);
+      }
+    } catch (e) {
+      setAnswerError(e instanceof Error ? e.message : "That answer could not be saved.");
+    } finally {
+      setAnswerBusy((all) => all.filter((id) => id !== question.id));
     }
   };
 
@@ -754,7 +793,7 @@ function Scout() {
       <nav>
         {TABS.map((t) => (
           <button type="button" key={t} aria-current={t === tab ? "page" : undefined} onClick={() => { setTab(t); window.scrollTo({ top: 0 }); }}>
-            <Icon name={t} /><span>{t}</span>
+            <Icon name={t} /><span>{t}{t === "Jobs" && questions.length > 0 && <i className="nb">{questions.length}</i>}</span>
           </button>
         ))}
       </nav>
@@ -762,6 +801,45 @@ function Scout() {
       <main key={tab}>
         {tab === "Jobs" && (
           <>
+            {questions.length > 0 && (
+              <section className="card questions">
+                <div className="card-head">
+                  <span className="badge"><Icon name="question" /></span>
+                  <div>
+                    <h2>Questions before applying</h2>
+                    <p className="hint">A form asked something I cannot answer truthfully. Answer once and I will reuse it.</p>
+                  </div>
+                </div>
+                {answerError && <p className="error" role="alert">{answerError}</p>}
+                {questions.map((q) => {
+                  const where = [q.job_title, q.company].filter(Boolean).join(" at ") || "A form";
+                  const options = q.context?.includes("Options:") ? q.context.split("Options:")[1]?.trim() : "";
+                  return (
+                    <div className="question" key={q.id}>
+                      <b>{q.question}</b>
+                      <p className="hint">
+                        {where}
+                        {options ? ` · Choose one: ${options}` : ""}
+                      </p>
+                      <div className="add">
+                        <input
+                          aria-label={`Answer for ${q.question}`}
+                          placeholder={options ? "Type the option that fits" : "Type your answer"}
+                          value={answerDrafts[q.id] ?? ""}
+                          onChange={(e) => setAnswerDrafts((all) => ({ ...all, [q.id]: e.target.value }))}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") void saveAnswer(q);
+                          }}
+                        />
+                        <button type="button" onClick={() => void saveAnswer(q)} disabled={answerBusy.includes(q.id)}>
+                          {answerBusy.includes(q.id) ? "Saving..." : "Save answer"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+            )}
             <section className="card">
               <div className="card-head">
                 <span className="badge"><Icon name="Search" /></span>

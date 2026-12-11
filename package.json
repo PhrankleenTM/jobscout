@@ -6,7 +6,7 @@
     "scripts": {
         "dev": "vite",
         "build": "tsc --noEmit && vite build",
-        "test": "tsx --test test/rules.test.ts test/apply-kind.test.ts",
+        "test": "tsx --test test/rules.test.ts test/apply-kind.test.ts test/answers.test.ts",
         "test:form": "tsx --test test/form-fill.test.ts",
         "apply-form": "tsx worker/apply-form.ts",
         "auto-send": "tsx worker/auto-send.ts",

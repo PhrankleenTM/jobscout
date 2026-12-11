@@ -28,6 +28,18 @@ export interface State {
   settings: Settings | null;
   cv: CvMeta | null;
   cvUrl: string | null;
+  questions?: Question[];
+}
+
+export interface Question {
+  id: string;
+  job_id: string | null;
+  question: string;
+  context: string | null;
+  answer_key: string;
+  created_at: string;
+  job_title: string | null;
+  company: string | null;
 }
 
 export interface FoundJob {
@@ -86,7 +98,7 @@ export interface ApplyTask {
     reason?: string;
     submitted?: boolean;
     filled?: { field: string; value: string }[];
-    skipped?: { field: string; reason: string }[];
+    skipped?: { field: string; reason: string; question?: string; kind?: "text" | "choice"; options?: string[] }[];
     pageText?: string;
   } | null;
   created_at: string;
@@ -185,6 +197,15 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   state: () => request<State>("/api/state"),
+
+  questions: () => request<{ questions: Question[] }>("/api/questions"),
+
+  answerQuestion: (questionId: string, answer: string) =>
+    request<{ ok: true; requeued: number }>(`/api/questions/${questionId}/answer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ answer }),
+    }),
 
   jobs: () => request<{ jobs: FoundJob[] }>("/api/jobs"),
 

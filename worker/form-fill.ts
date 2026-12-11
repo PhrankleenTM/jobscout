@@ -3,6 +3,7 @@
 import { existsSync } from "node:fs";
 import { chromium, type Locator } from "playwright-core";
 import { classifyApplyLink } from "../functions/api/lib/apply-kind";
+import { answerMatchesOption, findSavedAnswer, type SavedAnswer } from "../functions/api/lib/answers";
 import type { Preferences } from "../src/types";
 
 export interface FormDraft {
@@ -12,7 +13,9 @@ export interface FormDraft {
 interface FieldDescription {
   text: string;
   question: string;
+  title: string;
   option: string;
+  options: string[];
   type: string;
   tag: string;
   accept: string;
@@ -25,7 +28,7 @@ export interface FillResult {
   url: string;
   email?: string;
   filled: { field: string; value: string }[];
-  skipped: { field: string; reason: string }[];
+  skipped: { field: string; reason: string; question?: string; kind?: "text" | "choice"; options?: string[] }[];
   submitted: boolean;
   pageText?: string;
   screenshot?: Buffer;
@@ -57,12 +60,33 @@ async function describe(field: Locator): Promise<FieldDescription> {
     }
     const legend = group?.querySelector("legend")?.textContent ?? "";
     const groupLabel = group?.getAttribute("aria-label") ?? "";
+    const type = (element.getAttribute("type") ?? element.getAttribute("role") ?? element.tagName).toLowerCase();
+    const choice = type === "radio" || type === "checkbox";
     const candidates = [wrapped, label, element.getAttribute("aria-label"), element.value];
     let optionText = "";
     for (const candidate of candidates) {
       if (candidate && candidate.trim()) {
         optionText = candidate;
         break;
+      }
+    }
+    const questionText = [labelledBy, legend, groupLabel].join(" ").replace(/\s+/g, " ").trim();
+    const own = [label, wrapped, element.getAttribute("aria-label"), element.getAttribute("placeholder")]
+      .map((value) => (value ?? "").replace(/\s+/g, " ").trim())
+      .find(Boolean) ?? "";
+    const title = (choice ? questionText || own : own || questionText) || (element.getAttribute("name") ?? "").trim() || id;
+    const options: string[] = [];
+    if (choice) {
+      const scope = group ?? element.parentElement;
+      const peers = scope?.querySelectorAll('input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"]') ?? [];
+      for (const peer of Array.from(peers) as HTMLInputElement[]) {
+        const peerLabel = peer.id ? document.querySelector(`label[for="${CSS.escape(peer.id)}"]`)?.textContent : "";
+        const peerWrapped = peer.closest("label")?.textContent;
+        const peerValue = peer.value && !/^(on|off)$/i.test(peer.value) ? peer.value : "";
+        const text = [peerWrapped, peerLabel, peer.getAttribute("aria-label"), peerValue]
+          .map((value) => (value ?? "").replace(/\s+/g, " ").trim())
+          .find(Boolean) ?? "";
+        if (text && !options.includes(text)) options.push(text);
       }
     }
     return {
@@ -80,14 +104,11 @@ async function describe(field: Locator): Promise<FieldDescription> {
         .toLowerCase()
         .replace(/\s+/g, " ")
         .trim(),
-      question: [labelledBy, legend, groupLabel]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase()
-        .replace(/\s+/g, " ")
-        .trim(),
+      question: questionText.toLowerCase(),
+      title,
       option: optionText.toLowerCase().replace(/\s+/g, " ").trim(),
-      type: (element.getAttribute("type") ?? element.getAttribute("role") ?? element.tagName).toLowerCase(),
+      options,
+      type,
       tag: element.tagName.toLowerCase(),
       accept: element.getAttribute("accept") ?? "",
       inCookie: !!element.closest(
@@ -241,6 +262,7 @@ export async function fillApplicationForm(input: {
   draft: FormDraft;
   cvPath?: string;
   allowSubmit?: boolean;
+  savedAnswers?: SavedAnswer[];
 }): Promise<FillResult> {
   const early: FillResult = { status: "blocked", url: input.url, filled: [], skipped: [], submitted: false };
   const target = classifyApplyLink({ url: input.url });
@@ -312,24 +334,33 @@ export async function fillApplicationForm(input: {
     /** Fills every field it understands, across the page and any iframes. */
     const fillFields = async () => {
       const filled: { field: string; value: string }[] = [];
-      const skipped: { field: string; reason: string }[] = [];
+      const skipped: FillResult["skipped"] = [];
       const unanswered = new Set<string>();
       const chosenRadios = new Set<string>();
       for (const frame of work.frames()) {
         try {
         const fields = frame.locator('input, textarea, select, [role="radio"], [role="checkbox"]');
         const count = await fields.count();
+        const saved = input.savedAnswers ?? [];
         for (let i = 0; i < count; i++) {
           const field = fields.nth(i);
           const desc = await describe(field);
           if (desc.inCookie) continue;
           const choice = desc.type === "radio" || desc.type === "checkbox";
           if (!(await field.isVisible().catch(() => false)) && !choice) continue;
-          const label = desc.question.slice(0, 60) || desc.text.slice(0, 60) || `field ${i + 1}`;
+          const label = (desc.title || desc.question || desc.text).slice(0, 60) || `field ${i + 1}`;
+          const questionText = (desc.title || desc.question || desc.text).trim();
 
           if (choice) {
-            const question = desc.question || desc.text;
-            const pick = choiceFor(question, desc.option, input.prefs);
+            const question = desc.question || desc.title || desc.text;
+            let pick = choiceFor(question, desc.option, input.prefs);
+            if (pick === null && questionText) {
+              const stored = findSavedAnswer(saved, questionText);
+              if (stored) {
+                const fits = (desc.options.length ? desc.options : [desc.option]).some((option) => answerMatchesOption(stored, option));
+                if (fits) pick = answerMatchesOption(stored, desc.option);
+              }
+            }
             if (pick === true) {
               if (desc.type === "radio" && chosenRadios.has(question)) continue;
               if (desc.type === "radio") chosenRadios.add(question);
@@ -354,13 +385,23 @@ export async function fillApplicationForm(input: {
               }
             } else if (pick === null && question && !unanswered.has(question)) {
               unanswered.add(question);
-              skipped.push({ field: label, reason: "Needs your answer" });
+              skipped.push({
+                field: label,
+                reason: "Needs your answer",
+                question: questionText || question,
+                kind: "choice",
+                options: desc.options,
+              });
             }
             continue;
           }
 
           if (["hidden", "submit", "button", "search"].includes(desc.type)) continue;
-          const wanted = valueFor(desc, input.prefs, input.draft);
+          let wanted = valueFor(desc, input.prefs, input.draft);
+          if (!wanted.value && !wanted.file && questionText) {
+            const stored = findSavedAnswer(saved, questionText);
+            if (stored) wanted = { value: stored };
+          }
           if (wanted.file) {
             if (!input.cvPath) {
               skipped.push({ field: label, reason: "No CV file available" });
@@ -371,7 +412,13 @@ export async function fillApplicationForm(input: {
             continue;
           }
           if (!wanted.value) {
-            if (wanted.reason !== "No safe answer known") skipped.push({ field: label, reason: wanted.reason ?? "No answer" });
+            if (wanted.reason === "No safe answer known") {
+              skipped.push({ field: label, reason: "Needs your answer", question: questionText || label, kind: "text" });
+            } else if (wanted.reason) {
+              skipped.push({ field: label, reason: wanted.reason });
+            } else {
+              skipped.push({ field: label, reason: "No answer" });
+            }
             continue;
           }
           try {
@@ -403,7 +450,13 @@ export async function fillApplicationForm(input: {
     const hasStrongField = async () => {
       if ((await work.locator('input[type="file"]').count()) > 0) return true;
       if ((await work.locator("textarea").count()) > 0) return true;
-      return (await work.locator('input[name*="cover" i], input[id*="cover" i], input[placeholder*="cover" i], input[name*="message" i]').count()) > 0;
+      if ((await work.locator('input[name*="cover" i], input[id*="cover" i], input[placeholder*="cover" i], input[name*="message" i]').count()) > 0) return true;
+      // A name and email pair is a real form, not a newsletter signup.
+      const email = await work.locator('input[type="email"]:visible, input[name*="email" i]:visible').count();
+      const name = await work
+        .locator('input[name*="name" i]:visible, input[id*="name" i]:visible, input[autocomplete="name"]:visible')
+        .count();
+      return email > 0 && name > 0;
     };
     const looksLikeAccountPage = async () => {
       let path = "";

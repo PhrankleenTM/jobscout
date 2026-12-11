@@ -30,6 +30,9 @@ const db = await pool.connect();
 await db.query("begin");
 await db.query("select set_config('app.user_id', $1, true)", [userId]);
 const prefs = (await db.query("select data from preferences")).rows[0].data as Preferences;
+const savedAnswers = (
+  await db.query("select answer_key as \"answerKey\", question, answer from saved_answers where user_id = $1", [userId])
+).rows;
 const application = jobId
   ? (await db.query("select cover_letter from applications where job_id = $1 and user_id = $2", [jobId, userId])).rows[0]
   : null;
@@ -43,6 +46,7 @@ const result = await fillApplicationForm({
   draft: { coverLetter: application?.cover_letter ?? "I am interested in this role and have attached my CV." },
   cvPath,
   allowSubmit,
+  savedAnswers,
 });
 
 console.log(

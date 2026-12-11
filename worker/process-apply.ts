@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Pool, type PoolClient } from "pg";
+import { answerKey } from "../functions/api/lib/answers";
 import { renderCv } from "../functions/api/lib/pdf";
 import { sendTelegram, telegramConfigured } from "../functions/api/lib/telegram";
 import type { Preferences } from "../src/types";
@@ -57,6 +58,13 @@ try {
 
   for (const task of tasks) {
     const submit = task.status === "approved";
+    const savedAnswers = await withUser(async (db) => {
+      const rows = await db.query(
+        `select answer_key as "answerKey", question, answer from saved_answers where user_id = $1`,
+        [userId],
+      );
+      return rows.rows;
+    });
     const claimed = await withUser(async (db) => {
       const row = await db.query(
         `update apply_tasks set status = $3, updated_at = now()
@@ -83,6 +91,7 @@ try {
         draft: { coverLetter: task.cover_letter ?? "" },
         cvPath,
         allowSubmit: submit,
+        savedAnswers,
       });
 
       if (result.status === "email" && result.email) {
@@ -126,6 +135,27 @@ try {
           await db.query(
             "update applications set status = 'sent', sent_at = now(), sent_to = 'form', error = null, updated_at = now() where id = $1 and user_id = $2",
             [task.application_id, userId],
+          );
+        }
+        // Save anything the form asked that we could not answer truthfully.
+        const asked = (result.skipped ?? []).filter((item) => item.reason === "Needs your answer" && item.question);
+        for (const item of asked) {
+          const key = answerKey(item.question ?? "");
+          if (!key) continue;
+          const context = [
+            [task.title, task.company].filter(Boolean).join(" at "),
+            item.options?.length ? `Options: ${item.options.join(", ")}` : "",
+          ]
+            .filter(Boolean)
+            .join(". ");
+          await db.query(
+            `insert into questions (user_id, job_id, question, context, answer_key)
+             select $1, $2, $3, $4, $5
+             where not exists (
+               select 1 from questions q
+               where q.user_id = $1 and q.job_id is not distinct from $2 and q.answer_key = $5 and q.status = 'open'
+             )`,
+            [userId, task.job_id, item.question, context, key],
           );
         }
       });

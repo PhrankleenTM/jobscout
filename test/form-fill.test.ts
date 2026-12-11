@@ -6,6 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { PDFDocument } from "pdf-lib";
 import { fillApplicationForm } from "../worker/form-fill";
+import { answerKey } from "../functions/api/lib/answers";
 import type { Preferences } from "../src/types";
 
 const prefs = {
@@ -132,6 +133,23 @@ test("clears a cookie wall and treats a PDF upload as the CV", async () => {
   } finally {
     fs.rmSync(cvPath, { force: true });
   }
+});
+
+test("uses a saved answer on a later form", async () => {
+  const result = await fillApplicationForm({
+    url: fixture("saved-answer-form.html"),
+    prefs,
+    draft: { coverLetter: "Hi" },
+    savedAnswers: [
+      { answerKey: answerKey("What is your current notice period?"), question: "What is your current notice period?", answer: "One week" },
+      { answerKey: answerKey("Are you authorized to work in Nigeria?"), question: "Are you authorized to work in Nigeria?", answer: "Yes" },
+    ],
+  });
+  assert.equal(result.status, "filled");
+  const filled = result.filled.map((f) => `${f.field}: ${f.value}`).join(" | ");
+  assert.match(filled, /notice period\??: One week/i);
+  assert.match(filled, /authorized to work in nigeria\??: yes/i);
+  assert.ok(!result.skipped.some((s) => s.reason === "Needs your answer"));
 });
 
 test("answers choice questions only from known preferences, then submits", async () => {
