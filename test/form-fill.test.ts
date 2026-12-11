@@ -111,6 +111,29 @@ test("stops when the Apply button leads to a job board", async () => {
   assert.match(result.reason ?? "", /Indeed/i);
 });
 
+test("clears a cookie wall and treats a PDF upload as the CV", async () => {
+  const cvPath = await tinyPdf();
+  try {
+    const result = await fillApplicationForm({
+      url: fixture("workable-form.html"),
+      prefs,
+      draft: { coverLetter: "Short letter." },
+      cvPath,
+    });
+    assert.equal(result.status, "filled");
+    assert.equal(result.submitted, false);
+    const filled = result.filled.map((f) => `${f.field}: ${f.value}`).join(" | ");
+    assert.match(filled, /first name/i);
+    assert.match(filled, /email/i);
+    assert.match(filled, /CV attached/i);
+    const skipped = result.skipped.map((s) => s.field).join(" | ");
+    assert.match(skipped, /profile photo/i);
+    assert.doesNotMatch(skipped, /upload your cv/i);
+  } finally {
+    fs.rmSync(cvPath, { force: true });
+  }
+});
+
 test("answers choice questions only from known preferences, then submits", async () => {
   const result = await fillApplicationForm({
     url: fixture("google-form.html"),

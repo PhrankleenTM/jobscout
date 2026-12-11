@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Workable style job</title>
+    <style>
+      body { font-family: sans-serif; margin: 2rem; }
+      #apply { padding: 0.6rem 1.2rem; }
+      #form { display: none; margin-top: 1.5rem; }
+      label { display: block; margin: 0.75rem 0 0.25rem; }
+      .cookie {
+        position: fixed; inset: 0; z-index: 1000;
+        background: rgba(0, 0, 0, 0.45);
+        display: flex; align-items: flex-end; justify-content: center;
+      }
+      .cookie-panel { background: #fff; margin: 2rem; padding: 1.5rem; max-width: 40rem; }
+    </style>
+  </head>
+  <body>
+    <h1>Accounts Associate</h1>
+    <p>Finance, Lagos. Full-time.</p>
+    <button id="apply" type="button" data-ui="overview-apply-now">Apply now</button>
+
+    <form id="form">
+      <label for="firstname">First name</label>
+      <input id="firstname" name="firstname" required />
+
+      <label for="lastname">Last name</label>
+      <input id="lastname" name="lastname" required />
+
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" required />
+
+      <label for="photo">Profile photo</label>
+      <input id="photo" name="photo" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" />
+
+      <label for="cv">Upload your CV</label>
+      <input id="cv" name="cv" type="file" accept=".pdf,.doc,.docx,application/pdf" />
+
+      <button type="submit">Submit application</button>
+    </form>
+
+    <div class="cookie">
+      <div class="cookie-panel">
+        <p>We use cookies to improve your experience.</p>
+        <button type="button" id="accept">Accept all</button>
+        <button type="button">Decline all</button>
+      </div>
+    </div>
+
+    <script>
+      document.getElementById("accept").addEventListener("click", () => {
+        document.querySelector(".cookie").remove();
+      });
+      document.getElementById("apply").addEventListener("click", () => {
+        document.getElementById("form").style.display = "block";
+      });
+    </script>
+  </body>
+</html>

@@ -15,6 +15,8 @@ interface FieldDescription {
   option: string;
   type: string;
   tag: string;
+  accept: string;
+  inCookie: boolean;
 }
 
 export interface FillResult {
@@ -87,6 +89,10 @@ async function describe(field: Locator): Promise<FieldDescription> {
       option: optionText.toLowerCase().replace(/\s+/g, " ").trim(),
       type: (element.getAttribute("type") ?? element.getAttribute("role") ?? element.tagName).toLowerCase(),
       tag: element.tagName.toLowerCase(),
+      accept: element.getAttribute("accept") ?? "",
+      inCookie: !!element.closest(
+        '[class*="cookie" i], [id*="cookie" i], [aria-label*="cookie" i], [data-testid*="cookie" i], [class*="consent-banner" i]',
+      ),
     };
   });
 }
@@ -173,6 +179,10 @@ function valueFor(
   const last = parts.slice(1).join(" ");
 
   if (desc.tag === "input" && desc.type === "file") {
+    const accept = desc.accept.toLowerCase();
+    // An image-only field is a photo, not a CV.
+    if (accept && !/pdf|doc|word|odt|rtf|text/.test(accept)) return { reason: "File field that is not for a CV" };
+    if (/pdf|doc|word|odt|rtf/.test(accept)) return { file: true };
     if (has(/cv|resume|curriculum|upload.*(pdf|document)/)) return { file: true };
     return { reason: "File field that is not for a CV" };
   }
@@ -192,8 +202,6 @@ function valueFor(
   if (has(/certification/)) return { value: prefs.certifications };
   return { reason: "No safe answer known" };
 }
-
-const APPLY_TEXT = /apply/i;
 
 const BAD_EMAIL = /example\.com|sentry|wixpress|domain\.com|yourdomain|email\.com|@2x|\.png|\.jpg|\.webp/i;
 const BOARD_DOMAIN = /(^|\.)(myjobmag|hotnigerianjobs|jobberman|indeed|linkedin|glassdoor)\.com$/i;
@@ -277,16 +285,20 @@ export async function fillApplicationForm(input: {
     };
 
     const checkPage = async (): Promise<string | null> => {
-      const html = await pageHtml();
       const body = await work.locator("body").innerText().catch(() => "");
-      const captcha =
-        /recaptcha|hcaptcha|cf-turnstile|g-recaptcha|are you (a )?human|verify you are human/i.test(html) ||
-        (await work.locator('iframe[src*="captcha"], iframe[title*="captcha" i]').count()) > 0;
       const password = await work.locator('input[type="password"]:visible').count();
-      if (captcha) return "The page has a CAPTCHA. I will not bypass it.";
-      if (password > 0 || /sign in to (apply|continue)|log ?in to (apply|continue)/i.test(body)) {
-        return "The page wants a login. I will not bypass it.";
+      const signInUrl = /accounts\.google\.com|\/login|\/signin|\/sign-in|\/auth\//i.test(work.url());
+      const asksToSignIn = /please sign in|sign in with|log ?in to (apply|continue)|sign in to (apply|continue)|create an account to apply|login or register|register to apply|to continue, sign in|use your google account/i.test(
+        body,
+      );
+      // A sign-in page also ships analytics strings like recaptcha, so check login first.
+      if (password > 0 || signInUrl || asksToSignIn) {
+        return "This site wants a login or a new account before applying. I will not do that. Apply yourself or use the email route.";
       }
+      const captcha =
+        /are you (a )?human|verify you are human|i'?m not a robot/i.test(body) ||
+        (await work.locator('iframe[src*="captcha"], iframe[title*="captcha" i], iframe[src*="turnstile"]').filter({ visible: true }).count()) > 0;
+      if (captcha) return "The page has a CAPTCHA. I will not bypass it.";
       return null;
     };
 
@@ -296,22 +308,6 @@ export async function fillApplicationForm(input: {
       const email = findEmail(html, work.url());
       return email && isEmailApplication(body, email) ? email : null;
     };
-
-    let obstacle = await checkPage();
-    if (obstacle) {
-      result.status = "blocked";
-      result.reason = obstacle;
-      return result;
-    }
-
-    const emailPath = await readEmailPath();
-    if (emailPath) {
-      result.status = "email";
-      result.email = emailPath;
-      result.reason = "This listing asks for an email application.";
-      result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
-      return result;
-    }
 
     /** Fills every field it understands, across the page and any iframes. */
     const fillFields = async () => {
@@ -326,6 +322,7 @@ export async function fillApplicationForm(input: {
         for (let i = 0; i < count; i++) {
           const field = fields.nth(i);
           const desc = await describe(field);
+          if (desc.inCookie) continue;
           const choice = desc.type === "radio" || desc.type === "checkbox";
           if (!(await field.isVisible().catch(() => false)) && !choice) continue;
           const label = desc.question.slice(0, 60) || desc.text.slice(0, 60) || `field ${i + 1}`;
@@ -409,87 +406,177 @@ export async function fillApplicationForm(input: {
       return (await work.locator('input[name*="cover" i], input[id*="cover" i], input[placeholder*="cover" i], input[name*="message" i]').count()) > 0;
     };
     const looksLikeAccountPage = async () => {
-      if (/recruiter|employer|dashboard|login|signin|sign-in|register/i.test(work.url())) return true;
-      const body = (await work.locator("body").innerText().catch(() => "")).toLowerCase();
-      return /recruiter - dashboard|paid job post|free job post|employer dashboard|post a job/.test(body);
+      let path = "";
+      try {
+        path = new URL(work.url()).pathname;
+      } catch {
+        path = "";
+      }
+      // Only the path counts. A host like smartrecruiters.com must not match.
+      if (/\/(employer|recruiter|dashboard|login|signin|sign-in|register)(\/|$)/i.test(path)) return true;
+      const body = (await work.locator("body").innerText().catch(() => "")).toLowerCase().replace(/\s+/g, " ");
+      return /employer dashboard|recruiter dashboard|post a job|paid job post|free job post/.test(body);
     };
 
-    if (await looksLikeAccountPage()) {
-      result.status = "blocked";
-      result.reason = "That page is an account or dashboard page, not an application form.";
-      result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
-      return result;
-    }
-
-    let followedApply = false;
-    let outcome = (await hasStrongField()) ? await fillFields() : { filled: [], skipped: [] };
-
-    // Nothing fillable means we are probably on a listing page. Follow its Apply control once.
-    if (outcome.filled.length === 0) {
-      let apply: Locator | null = null;
+    /** Clicks cookie and consent banners so their backdrop stops blocking Apply. */
+    const dismissOverlays = async (): Promise<boolean> => {
+      let dismissed = false;
+      const labels = [
+        /^accept all( cookies)?$/i,
+        /^accept cookies$/i,
+        /^allow all$/i,
+        /^i agree$/i,
+        /^agree and (close|continue)$/i,
+        /^got it$/i,
+        /^ok(ay)?$/i,
+        /^close$/i,
+        /^continue$/i,
+      ];
       for (const frame of work.frames()) {
-        const byName = frame
-          .getByRole("link", { name: APPLY_TEXT })
-          .or(frame.getByRole("button", { name: APPLY_TEXT }))
-          .first();
-        if ((await byName.count()) > 0) {
-          apply = byName;
-          break;
-        }
-        const byMarkup = frame
-          .locator(
-            'a[href*="/apply" i], a[href*="job_app" i], a[id*="apply" i], a[class*="apply" i], button[id*="apply" i], button[class*="apply" i]',
-          )
-          .first();
-        if ((await byMarkup.count()) > 0) {
-          apply = byMarkup;
-          break;
-        }
-      }
-      if (apply) {
-        followedApply = true;
-        const href = await apply.getAttribute("href").catch(() => null);
-        if (href) {
-          try {
-            const destination = classifyApplyLink({ url: new URL(href, work.url()).toString() });
-            if (destination.key === "board") {
-              result.status = "blocked";
-              result.reason = `The Apply button leads to ${destination.site ?? "a job board"}. Apply there yourself, then mark it applied.`;
-              result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
-              return result;
-            }
-          } catch {
-            // Ignore a malformed link and let the click try.
+        for (const label of labels) {
+          const button = frame.getByRole("button", { name: label }).filter({ visible: true }).first();
+          if ((await button.count()) === 0) continue;
+          const clicked = await button.click({ timeout: 1500 }).then(() => true).catch(() => false);
+          if (clicked) {
+            dismissed = true;
+            break;
           }
         }
-        const popupPromise = work.context().waitForEvent("page", { timeout: 2500 }).catch(() => null);
-        await apply.click().catch(() => {});
-        const popup = await popupPromise;
-        work = popup ?? work;
-        await work.waitForLoadState("domcontentloaded").catch(() => {});
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        if (blockIfBoard()) return result;
-        obstacle = await checkPage();
-        if (obstacle) {
-          result.status = "blocked";
-          result.reason = obstacle;
-          return result;
+        if (dismissed) break;
+      }
+      // A leftover backdrop is the usual cause of a click that "works" but does nothing.
+      await work
+        .evaluate(() => {
+          for (const node of Array.from(
+            document.querySelectorAll<HTMLElement>('[data-ui="backdrop"], .styles__backdrop, [class*="backdrop"]'),
+          )) {
+            node.style.pointerEvents = "none";
+          }
+        })
+        .catch(() => {});
+      if (dismissed) await new Promise((resolve) => setTimeout(resolve, 600));
+      return dismissed;
+    };
+
+    const findApplyControl = async (): Promise<Locator | null> => {
+      for (const frame of work.frames()) {
+        const candidates = frame.locator("a[href], button");
+        const count = Math.min(await candidates.count(), 300);
+        let best: Locator | null = null;
+        let bestScore = 0;
+        for (let i = 0; i < count; i++) {
+          const candidate = candidates.nth(i);
+          if (!(await candidate.isVisible().catch(() => false))) continue;
+          const text = (await candidate.innerText().catch(() => "")).replace(/\s+/g, " ").trim();
+          const href = await candidate.getAttribute("href").catch(() => null);
+          if (!/apply/i.test(text) && !/interested/i.test(text) && !(href && /apply|job_app/i.test(href))) continue;
+          const label = text.toLowerCase();
+          if (/how to apply|jump to|apply filters|filter|interested in (this|other) (job|role)/.test(label)) continue;
+          const anchor = !href || href === "#" || href.startsWith("#") || /^(mailto|tel|javascript):/i.test(href);
+          const score =
+            (anchor ? 1 : 3) +
+            (/^apply/.test(label) ? 2 : 0) +
+            (/apply here|apply now|apply for this job|start application|i'?m interested/.test(label) ? 1 : 0);
+          if (score > bestScore) {
+            best = candidate;
+            bestScore = score;
+          }
         }
-        const afterApplyEmail = await readEmailPath();
-        if (afterApplyEmail) {
-          result.status = "email";
-          result.email = afterApplyEmail;
-          result.reason = "This listing asks for an email application.";
-          result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
-          return result;
-        }
-        if (await looksLikeAccountPage()) {
-          result.status = "blocked";
-          result.reason = "That page is an account or dashboard page, not an application form.";
-          result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
-          return result;
-        }
+        if (best) return best;
+      }
+      return null;
+    };
+
+    /** What the Apply control points to, and whether following it moves to another page. */
+    const applyDestination = async (apply: Locator): Promise<{ board?: string; navigational: boolean }> => {
+      const href = await apply.getAttribute("href").catch(() => null);
+      if (!href || href.startsWith("#") || /^(mailto|tel|javascript):/i.test(href)) return { navigational: false };
+      try {
+        const here = new URL(work.url());
+        const destination = new URL(href, here);
+        const kind = classifyApplyLink({ url: destination.toString() });
+        if (kind.key === "board") return { board: kind.site ?? "a job board", navigational: true };
+        const looksLikeApplication =
+          /(apply|career|vacanc|recruit|application|form)/i.test(destination.pathname) || /(apply|career|vacanc|recruit|application|form)/i.test(href);
+        return { navigational: destination.hostname !== here.hostname || looksLikeApplication };
+      } catch {
+        return { navigational: false };
+      }
+    };
+
+    let followedApply = 0;
+    let outcome: { filled: { field: string; value: string }[]; skipped: { field: string; reason: string }[] } = {
+      filled: [],
+      skipped: [],
+    };
+    const visited = new Set<string>();
+
+    // A listing page often has an unrelated newsletter form. Follow an Apply
+    // control to the real application page before filling anything, up to 3 hops.
+    for (let hop = 0; hop < 3; hop++) {
+      if (blockIfBoard()) return result;
+      const current = work.url();
+      const repeat = visited.has(current) && hop > 0;
+      visited.add(current);
+
+      const obstacle = await checkPage();
+      if (obstacle) {
+        result.status = "blocked";
+        result.reason = obstacle;
+        return result;
+      }
+
+      const emailPath = await readEmailPath();
+      if (emailPath) {
+        result.status = "email";
+        result.email = emailPath;
+        result.reason = "This listing asks for an email application.";
+        result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
+        return result;
+      }
+
+      if (await looksLikeAccountPage()) {
+        result.status = "blocked";
+        result.reason = "That page is an account or dashboard page, not an application form.";
+        result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
+        return result;
+      }
+
+      const strong = await hasStrongField();
+      if (!strong) await dismissOverlays();
+      const apply = await findApplyControl();
+      const destination = apply ? await applyDestination(apply) : { navigational: false };
+      if (destination.board) {
+        result.status = "blocked";
+        result.reason = `The Apply button leads to ${destination.board}. Apply there yourself, then mark it applied.`;
+        result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
+        return result;
+      }
+
+      if (strong && (!destination.navigational || followedApply > 0)) {
         outcome = await fillFields();
+        if (outcome.filled.length > 0) break;
+      }
+
+      if (!apply) break;
+      if (repeat) break;
+
+      followedApply++;
+      const before = work.url();
+      const href = await apply.getAttribute("href").catch(() => null);
+      const popupPromise = work.context().waitForEvent("page", { timeout: 4000 }).catch(() => null);
+      await apply.click({ timeout: 6000 }).catch(() => {});
+      // A backdrop can swallow the first click. Clear banners and try once more.
+      if (work.url() === before) {
+        if (await dismissOverlays()) await apply.click({ timeout: 6000 }).catch(() => {});
+      }
+      const popup = await popupPromise;
+      work = popup ?? work;
+      await work.waitForLoadState("domcontentloaded").catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (!popup && work.url() === before && href && !href.startsWith("#")) {
+        const direct = new URL(href, before).toString();
+        await work.goto(direct, { waitUntil: "domcontentloaded", timeout: 45_000 }).catch(() => {});
       }
     }
 
@@ -499,7 +586,7 @@ export async function fillApplicationForm(input: {
 
     if (outcome.filled.length === 0) {
       result.status = "blocked";
-      result.reason = followedApply ? "I followed Apply but found no form I can fill." : "I could not find a form I can fill on that page.";
+      result.reason = followedApply > 0 ? "I followed Apply but found no form I can fill." : "I could not find a form I can fill on that page.";
       return result;
     }
 
