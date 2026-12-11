@@ -927,7 +927,7 @@ function Scout() {
                       <p className="hint">{[job.company, job.location, job.posted_at].filter(Boolean).join(" · ")}</p>
                       {(job.feedback_reasons ?? []).length > 0 && <p className="verdict">{(job.feedback_reasons ?? []).join(", ")}</p>}
                     </div>
-                    <button type="button" onClick={() => bringBack(job)}>Bring back</button>
+                    <button type="button" className="restore" onClick={() => bringBack(job)}>Bring back</button>
                   </article>
                 ))}
               </details>
