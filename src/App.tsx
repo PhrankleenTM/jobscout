@@ -342,12 +342,13 @@ function Scout() {
           api.jobs(),
           api.applications(),
           api.applyTasks(),
-          api.questions(),
+          // Older API builds do not have the questions route. Keep the rest fresh.
+          api.questions().catch(() => null),
         ]);
         setJobs(foundJobs.jobs);
         setApps(foundApps.applications);
         setTasks(foundTasks.tasks);
-        setQuestions(foundQuestions.questions);
+        if (foundQuestions) setQuestions(foundQuestions.questions);
       } catch {
         // A background refresh never replaces what is already on screen with an error.
       } finally {
