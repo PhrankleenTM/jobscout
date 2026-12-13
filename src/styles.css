@@ -189,6 +189,21 @@ input[type="range"]::-moz-range-thumb { width:10px; height:10px; border-radius:5
 .notice { background:var(--field); border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:12.5px }
 .verdict { align-self:flex-start; font-size:12.5px; font-weight:500; color:var(--muted); background:none; padding:0 }
 .pass .verdict { background:var(--good-soft); color:var(--good) }
+.tips {
+  display:flex; gap:8px; align-items:flex-start; background:var(--field);
+  border:1px solid var(--line); border-radius:9px; padding:9px 11px;
+  font-size:12.5px; line-height:1.45; color:var(--muted);
+}
+.tips > svg { width:15px; height:15px; flex:none; margin-top:1px; color:var(--accent) }
+.tips b { display:block; color:var(--fg); font-weight:600; margin-bottom:2px }
+.tips ul { margin:0; padding-left:15px; display:flex; flex-direction:column; gap:1px }
+.fix-note {
+  display:flex; gap:8px; align-items:flex-start; background:var(--warn-soft);
+  border-radius:9px; padding:9px 11px; font-size:12.5px; line-height:1.45; color:var(--warn);
+}
+.fix-note > svg { width:15px; height:15px; flex:none; margin-top:1px }
+.fix-note b { display:block; font-weight:700; margin-bottom:1px }
+.fix-note p { color:var(--fg) }
 .actions { grid-template-columns:1fr 1fr; gap:8px }
 .actions button {
   border:1px solid var(--line); background:var(--card); border-radius:8px; padding:8px; font-weight:600;

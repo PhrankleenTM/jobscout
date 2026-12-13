@@ -38,6 +38,7 @@ const ICONS = {
   link: "M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1m2 4a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1",
   doc: "M7 3h7l5 5v13H7V3Zm7 0v5h5M10 13h6M10 17h6",
   question: "M9.5 9a2.8 2.8 0 1 1 4.5 2.2c-1 .8-2 1.2-2 2.8M12 18h.01",
+  info: "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18Zm0 8v5M12 8h.01",
 };
 
 function Icon({ name }: { name: keyof typeof ICONS }) {
@@ -125,6 +126,51 @@ function scanSummary(status: ScanStatus): string {
     return `Last scan ${ago(job.updated_at)} found ${status.found} in the last day.`;
   }
   return `Last scan ${ago(job.updated_at)}: ${job.status}${job.error ? ` (${job.error})` : ""}.`;
+}
+
+/** Turns terse rule reasons into calm, plain sentences. */
+function friendlyReason(text: string): string {
+  const t = text.trim();
+  const rules: [RegExp, (match: RegExpMatchArray) => string][] = [
+    [/^Posted (\d+) days ago$/i, (m) => `It was posted ${m[1]} days ago, older than your ${MAX_AGE_DAYS}-day limit.`],
+    [/^Not one of your roles$/i, () => "The title is not one of the roles you picked."],
+    [/^More senior than you asked for$/i, () => "This looks more senior than the levels you chose."],
+    [/^More junior than you asked for$/i, () => "This looks more junior than the levels you chose."],
+    [/^(.+) is switched off$/i, (m) => `${m[1]} is turned off in your preferences.`],
+    [/^Blocked company$/i, () => "You marked this company as one to avoid."],
+    [/^Mentions "(.+)"$/i, (m) => `The advert mentions "${m[1]}".`],
+    [/^Outside your locations$/i, () => "The location is outside the places you chose."],
+    [/^No salary stated$/i, () => "No pay was stated, and you asked to skip those."],
+    [/^Pay below your minimum$/i, () => "The pay looks below your minimum."],
+    [/^No posting date$/i, () => "There is no posting date, so I could not tell how fresh it is."],
+    [/^Work mode not stated$/i, () => "It does not say whether it is remote, hybrid or on-site."],
+    [/^Location not stated$/i, () => "It does not say where the job is."],
+    [/^Posting date is in the future$/i, () => "The posting date looks wrong, it is in the future."],
+    [/^Posting date unreadable$/i, () => "The posting date could not be read."],
+    [/^Deadline has passed$/i, () => "The application deadline has passed."],
+    [/^The advert looks closed$/i, () => "The advert looks closed."],
+    [/^Looks like a scam$/i, () => "Something about it looks like a scam, so read it carefully."],
+  ];
+  for (const [pattern, phrase] of rules) {
+    const match = t.match(pattern);
+    if (match) return phrase(match);
+  }
+  return t;
+}
+
+function Tips({ title, items }: { title: string; items: string[] }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="tips">
+      <Icon name="info" />
+      <div>
+        <b>{title}</b>
+        <ul>
+          {items.map((item) => <li key={item}>{item}</li>)}
+        </ul>
+      </div>
+    </div>
+  );
 }
 
 // Made-up listings, only to show how your settings filter jobs.
@@ -1115,7 +1161,7 @@ function Scout() {
                       </ul>
                     )}
                     {job.status === "review" && job.score === null && (
-                      <p className="verdict review">Check this: {job.reject_reasons.join(", ")}</p>
+                      <Tips title="Worth a look" items={job.reject_reasons.map(friendlyReason)} />
                     )}
                     {job.application_status !== "sent" && (
                       <>
@@ -1184,7 +1230,13 @@ function Scout() {
                         ) : (
                           <>
                         {job.application_error ? (
-                          <p className="error">Fix before sending: {job.application_error}</p>
+                          <div className="fix-note">
+                            <Icon name="info" />
+                            <div>
+                              <b>One thing to fix before sending</b>
+                              <p>{job.application_error}</p>
+                            </div>
+                          </div>
                         ) : (
                           <p className="ok">Checked against your CV. Ready for your review.</p>
                         )}
@@ -1238,7 +1290,7 @@ function Scout() {
                     <div>
                       <b>{job.title}</b>
                       <p className="hint">{[job.company, job.location, job.posted_at].filter(Boolean).join(" · ")}</p>
-                      <p className="verdict">{job.reject_reasons.join(", ") || "Rejected"}</p>
+                      <Tips title="Why it was skipped" items={(job.reject_reasons.length ? job.reject_reasons : ["The rules rejected it."]).map(friendlyReason)} />
                     </div>
                     <button type="button" onClick={() => overrideJob(job)}>Override</button>
                   </article>
