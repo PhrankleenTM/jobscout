@@ -98,6 +98,7 @@ export function parseJobbermanEmail(html: string, postedAt: string | null): Sour
 }
 
 export const jobbermanAlerts: Source = {
+  id: "jobberman",
   name: "Jobberman email alerts",
   async fetchJobs() {
     const gmail = gmailClient();

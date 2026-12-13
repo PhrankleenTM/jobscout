@@ -15,6 +15,7 @@ const FEED = "http://www.hotnigerianjobs.com/feed/rss.xml";
 const parser = new XMLParser({ ignoreAttributes: false, trimValues: true });
 
 export const hotNigerianJobs: Source = {
+  id: "hotnigerianjobs",
   name: "HotNigerianJobs",
   async fetchJobs() {
     const res = await fetch(FEED, {

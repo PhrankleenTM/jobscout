@@ -1,0 +1,13 @@
+# Worker image: Node 24 plus Chromium for the form filler.
+FROM node:24-bookworm-slim
+
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY . .
+RUN npx playwright install --with-deps chromium
+
+ENV NODE_ENV=production
+CMD ["npm", "run", "worker"]

@@ -21,6 +21,8 @@ export interface SourceContext {
 }
 
 export interface Source {
+  /** Stable id, matching source_catalog.id. */
+  id: string;
   name: string;
   fetchJobs: (context: SourceContext) => Promise<SourceJob[]>;
 }

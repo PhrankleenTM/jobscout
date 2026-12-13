@@ -1,0 +1,38 @@
+// Neutral starting values for a new account. Personal details come from the
+// user's profile and uploaded CV, never from the repository.
+import type { Preferences } from "./types";
+
+export const EMPTY_PREFERENCES: Preferences = {
+  roles: [],
+  levels: ["Internship", "Graduate trainee", "Entry level"],
+  jobTypes: ["Full-time", "Contract", "Internship"],
+  workModes: ["On-site", "Hybrid", "Remote"],
+  locations: ["Lagos", "Anambra"],
+  minSalary: "",
+  keepUnlistedSalary: true,
+  maxAgeDays: 14,
+  blockedCompanies: [],
+  blockedWords: ["registration fee", "training fee", "application fee", "commission only", "network marketing"],
+  fullName: "",
+  email: "",
+  phone: "",
+  portfolio: "",
+  github: "",
+  linkedin: "",
+  qualification: "",
+  certifications: "",
+  yearsExperience: "",
+  availability: "",
+  expectedSalary: "",
+  relocate: false,
+  baseCv: "",
+  cvName: "",
+  cvPages: 0,
+  hideEmployers: [],
+  writingRules: "",
+  tone: "Warm and direct",
+  sources: [],
+  minScore: 70,
+  dailyCap: 10,
+  autoSend: false,
+};

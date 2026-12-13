@@ -1,13 +1,15 @@
 // Works through the form-filling queue. It fills and, only after your approval, submits.
+// Runs for one user so the worker can serve many accounts.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { Pool, type PoolClient } from "pg";
 import { answerKey } from "../functions/api/lib/answers";
 import { renderCv } from "../functions/api/lib/pdf";
-import { sendTelegram, telegramConfigured } from "../functions/api/lib/telegram";
 import type { Preferences } from "../src/types";
 import { fillApplicationForm } from "./form-fill";
+import { notifyUser } from "./notify";
 
 try {
   process.loadEnvFile(".env.local");
@@ -15,32 +17,32 @@ try {
   // CI passes values in the environment.
 }
 
-const connectionString = process.env.SCOUT_DATABASE_URL ?? process.env.APP_DATABASE_URL ?? process.env.DATABASE_URL;
-const userId = process.env.SCOUT_USER_ID;
-if (!connectionString || !userId) throw new Error("Set the database URL and SCOUT_USER_ID.");
+export async function runApplyForUser(userId: string): Promise<{ filled: number; submitted: number; blocked: number; failed: number }> {
+  const connectionString = process.env.SCOUT_DATABASE_URL ?? process.env.APP_DATABASE_URL ?? process.env.DATABASE_URL;
+  if (!connectionString) throw new Error("Set the database URL.");
 
-const pool = new Pool({ connectionString, max: 1 });
-pool.on("error", (error) => console.error("Database pool error:", error.message));
+  const pool = new Pool({ connectionString, max: 1 });
+  pool.on("error", (error) => console.error("Database pool error:", error.message));
 
-async function withUser<T>(fn: (db: PoolClient) => Promise<T>): Promise<T> {
-  const db = await pool.connect();
-  try {
-    await db.query("begin");
-    await db.query("select set_config('app.user_id', $1, true)", [userId]);
-    const result = await fn(db);
-    await db.query("commit");
-    return result;
-  } catch (error) {
-    await db.query("rollback").catch(() => {});
-    throw error;
-  } finally {
-    db.release();
+  async function withUser<T>(fn: (db: PoolClient) => Promise<T>): Promise<T> {
+    const db = await pool.connect();
+    try {
+      await db.query("begin");
+      await db.query("select set_config('app.user_id', $1, true)", [userId]);
+      const result = await fn(db);
+      await db.query("commit");
+      return result;
+    } catch (error) {
+      await db.query("rollback").catch(() => {});
+      throw error;
+    } finally {
+      db.release();
+    }
   }
-}
 
-const counts = { filled: 0, submitted: 0, blocked: 0, failed: 0 };
+  const counts = { filled: 0, submitted: 0, blocked: 0, failed: 0 };
 
-try {
+  try {
   const tasks = await withUser(async (db) => {
     const rows = await db.query(
       `select t.id, t.status, t.job_id, j.title, j.company, j.source, j.apply_url, j.source_url,
@@ -171,12 +173,23 @@ try {
       if (cvPath) fs.rmSync(cvPath, { force: true });
     }
   }
-} finally {
-  if (telegramConfigured() && counts.filled + counts.submitted + counts.blocked + counts.failed > 0) {
-    await sendTelegram(
-      `Job Scout forms\nFilled: ${counts.filled}. Submitted after approval: ${counts.submitted}. Blocked: ${counts.blocked}. Failed: ${counts.failed}.`,
-    ).catch((error) => console.warn("telegram summary failed", error));
+  } finally {
+    if (counts.filled + counts.submitted + counts.blocked + counts.failed > 0) {
+      await notifyUser(
+        userId,
+        withUser,
+        `Job Scout forms\nFilled: ${counts.filled}. Submitted after approval: ${counts.submitted}. Blocked: ${counts.blocked}. Failed: ${counts.failed}.`,
+      );
+    }
+    console.log(`forms finished: ${JSON.stringify(counts)}`);
+    await pool.end();
   }
-  console.log(`forms finished: ${JSON.stringify(counts)}`);
-  await pool.end();
+  return counts;
+}
+
+// The CLI keeps working for one user. The daemon imports runApplyForUser.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const userId = process.env.SCOUT_USER_ID;
+  if (!userId) throw new Error("Set SCOUT_USER_ID to the auth user id.");
+  await runApplyForUser(userId);
 }

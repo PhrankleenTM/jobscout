@@ -1,4 +1,5 @@
 import { authBaseUrl } from "./auth";
+import { EMPTY_PREFERENCES } from "../shared/defaults";
 import type { Preferences } from "./types";
 
 const BASE = (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
@@ -29,6 +30,45 @@ export interface State {
   cv: CvMeta | null;
   cvUrl: string | null;
   questions?: Question[];
+  admin?: boolean;
+}
+
+export interface AdminJob {
+  id: string;
+  user_id: string;
+  kind: string;
+  status: string;
+  attempts: number;
+  last_error: string | null;
+  created_at: string;
+}
+
+export interface AdminOverview {
+  depth: Record<string, number>;
+  users: number;
+  active_plans: number;
+  stuck_tasks: number;
+  open_questions: number;
+  jobs: AdminJob[];
+}
+
+export interface AdminUser {
+  user_id: string;
+  email: string;
+  full_name: string;
+  plan_id: string;
+  paused: boolean;
+  onboarding_state: string;
+  created_at: string;
+}
+
+export interface AuditEntry {
+  id: string;
+  actor_id: string | null;
+  user_id: string | null;
+  action: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
 }
 
 export interface Question {
@@ -116,6 +156,47 @@ export interface Channel {
   added_at: string;
 }
 
+export interface SourceInfo {
+  id: string;
+  name: string;
+  kind: "api" | "rss" | "scrape" | "manual";
+  catalog_enabled: boolean;
+  enabled: boolean;
+  notes: string;
+}
+
+export interface Integration {
+  provider: "telegram" | "email" | "gmail" | "smtp";
+  status: "connected" | "error" | "revoked";
+  external_id: string | null;
+  metadata: Record<string, unknown>;
+  updated_at: string;
+}
+
+export interface OnboardingState {
+  onboarding_state: "started" | "profile" | "cv" | "preferences" | "integrations" | "plan" | "ready";
+  full_name: string;
+  phone: string;
+  country: string;
+  timezone: string;
+  marketing_consent: boolean;
+  terms_accepted_at: string | null;
+  plan_id: string;
+  plan_name: string | null;
+  has_cv: boolean;
+}
+
+export interface Billing {
+  plan_id: string;
+  provider: string;
+  status: string;
+  current_period_end: string | null;
+  trial_ends_at: string | null;
+  plan_name: string;
+  price_naira: number;
+  limits: Record<string, number | boolean>;
+}
+
 export interface PreparedApplication {
   id: string;
   status: string;
@@ -127,40 +208,7 @@ export interface PreparedApplication {
   email_body: string;
 }
 
-export const EMPTY_PREFS: Preferences = {
-  roles: [],
-  levels: ["Internship", "Graduate trainee", "Entry level"],
-  jobTypes: ["Full-time", "Contract"],
-  workModes: ["On-site", "Hybrid", "Remote"],
-  locations: ["Lagos", "Anambra"],
-  minSalary: "",
-  keepUnlistedSalary: true,
-  maxAgeDays: 14,
-  blockedCompanies: ["Rotic Aluminium Extrusion"],
-  blockedWords: ["registration fee", "training fee", "application fee", "commission only", "network marketing"],
-  fullName: "",
-  email: "",
-  phone: "",
-  portfolio: "",
-  github: "",
-  linkedin: "",
-  qualification: "",
-  certifications: "",
-  yearsExperience: "",
-  availability: "",
-  expectedSalary: "",
-  relocate: false,
-  baseCv: "",
-  cvName: "",
-  cvPages: 0,
-  hideEmployers: ["Rotic Aluminium Extrusion"],
-  writingRules: "",
-  tone: "Warm and direct",
-  sources: [],
-  minScore: 70,
-  dailyCap: 10,
-  autoSend: false,
-};
+export const EMPTY_PREFS: Preferences = EMPTY_PREFERENCES;
 
 async function token(): Promise<string> {
   const res = await fetch(`${authBaseUrl}/token`, {
@@ -197,6 +245,52 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   state: () => request<State>("/api/state"),
+
+  onboarding: () => request<{ onboarding: OnboardingState }>("/api/onboarding"),
+
+  saveOnboarding: (patch: Partial<{ fullName: string; phone: string; country: string; timezone: string; marketingConsent: boolean; acceptTerms: boolean; state: string }>) =>
+    request<{ onboarding: OnboardingState }>("/api/onboarding", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    }),
+
+  completeOnboarding: () => request<{ ok: true }>("/api/onboarding/complete", { method: "POST" }),
+
+  billing: () => request<{ billing: Billing | null }>("/api/billing"),
+
+  checkout: (planId: string) =>
+    request<{ authorizationUrl: string }>("/api/billing/checkout", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ planId }),
+    }),
+
+  cancelPlan: () => request<{ subscription: { plan_id: string; status: string } }>("/api/billing/cancel", { method: "POST" }),
+
+  adminOverview: () => request<AdminOverview>("/api/admin/overview"),
+
+  adminUsers: (query: string) => request<{ users: AdminUser[] }>(`/api/admin/users?q=${encodeURIComponent(query)}`),
+
+  adminPauseUser: (userId: string, paused: boolean) =>
+    request<{ ok: boolean }>(`/api/admin/users/${userId}/pause`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ paused }),
+    }),
+
+  adminRetryJob: (jobId: string) => request<{ ok: true }>(`/api/admin/jobs/${jobId}/retry`, { method: "POST" }),
+
+  adminAudit: () => request<{ entries: AuditEntry[] }>("/api/admin/audit"),
+
+  exportAccount: () => request<Record<string, unknown>>("/api/account/export"),
+
+  deleteAccount: (confirm: string) =>
+    request<{ ok: true }>("/api/account", {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ confirm }),
+    }),
 
   questions: () => request<{ questions: Question[] }>("/api/questions"),
 
@@ -278,6 +372,21 @@ export const api = {
 
   removeChannel: (channelId: string) => request<{ ok: true }>(`/api/channels/${channelId}`, { method: "DELETE" }),
 
+  sources: () => request<{ sources: SourceInfo[] }>("/api/sources"),
+
+  integrations: () => request<{ integrations: Integration[] }>("/api/integrations"),
+
+  telegramLink: () => request<{ url: string; expiresInMinutes: number }>("/api/integrations/telegram/link", { method: "POST" }),
+
+  disconnectTelegram: () => request<{ ok: true }>("/api/integrations/telegram", { method: "DELETE" }),
+
+  setSource: (sourceId: string, enabled: boolean) =>
+    request<{ source: { source_id: string; enabled: boolean } }>(`/api/sources/${sourceId}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    }),
+
   applications: () => request<{ applications: ApplicationSummary[] }>("/api/applications"),
 
   setApplicationStatus: (applicationId: string, status: string) =>
@@ -288,7 +397,7 @@ export const api = {
     }),
 
   sendApplication: (applicationId: string) =>
-    request<{ ok: true; to: string; testMode: boolean; gmailId: string }>(`/api/applications/${applicationId}/send`, {
+    request<{ ok: true; to: string; testMode: boolean; messageId: string }>(`/api/applications/${applicationId}/send`, {
       method: "POST",
     }),
 

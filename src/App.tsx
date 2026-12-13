@@ -1,14 +1,26 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import AuthScreen from "./AuthScreen";
 import CvUpload from "./CvUpload";
-import { api, EMPTY_PREFS, type ApplicationSummary, type ApplyTask, type Channel, type FoundJob, type Question, type Settings } from "./api";
+import Onboarding from "./Onboarding";
+import Admin from "./Admin";
+import Loader from "./Loader";
+import { api, EMPTY_PREFS, type ApplicationSummary, type ApplyTask, type Billing, type Channel, type FoundJob, type Integration, type OnboardingState, type Question, type Settings, type SourceInfo } from "./api";
 import { classifyApplyLink, type ApplyKind } from "../functions/api/lib/apply-kind";
 import { authClient } from "./auth";
 import { checkJob, lagosDate, MAX_AGE_DAYS } from "./rules";
 import { REJECT_REASONS, type Feedback, type Job, type Preferences } from "./types";
 
 const TABS = ["Home", "Jobs", "Settings", "Applications"] as const;
+type Tab = (typeof TABS)[number] | "Admin";
 const APP_STATUSES = ["draft", "approved", "sending", "sent", "replied", "interview", "offer", "rejected", "skipped"] as const;
+
+const PAGE_HINTS: Record<Tab, string> = {
+  Home: "What the scout hunts for.",
+  Jobs: "Matches, questions and form tasks.",
+  Settings: "Your profile, sources and sending.",
+  Applications: "Prepared, approved and sent.",
+  Admin: "Queue health and users.",
+};
 
 const ICONS = {
   Home: "M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm5 12 4.5 4.5",
@@ -177,19 +189,10 @@ function Slider({ id, label, shown, min, max, step = 1, value, onChange }: { id:
   );
 }
 
-const SOURCES = [
-  ["MyJobMag", "Nigerian jobs, from its public feed"],
-  ["HotNigerianJobs", "Nigerian jobs, from its public feed"],
-  ["Remotive", "Remote roles worldwide"],
-  ["Jobberman email alerts", "Reads the alerts sent to your inbox"],
-  ["Indeed email alerts", "Reads the alerts sent to your inbox"],
-  ["X", "Paid, charged per post read"],
-];
-
 function Scout() {
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [feedback, setFeedback] = useState<Feedback[]>([]);
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Home");
+  const [tab, setTab] = useState<Tab>("Home");
   const [saved, setSaved] = useState<"loading" | "saving" | "saved" | "error">("loading");
   const [loadError, setLoadError] = useState("");
   const [jobs, setJobs] = useState<FoundJob[]>([]);
@@ -199,15 +202,29 @@ function Scout() {
   const [channelDraft, setChannelDraft] = useState("");
   const [channelBusy, setChannelBusy] = useState(false);
   const [channelError, setChannelError] = useState("");
+  const [sources, setSources] = useState<SourceInfo[]>([]);
+  const [sourcesError, setSourcesError] = useState("");
+  const [integrations, setIntegrations] = useState<Integration[]>([]);
+  const [telegramBusy, setTelegramBusy] = useState(false);
+  const [telegramError, setTelegramError] = useState("");
+  const [billing, setBilling] = useState<Billing | null>(null);
+  const [billingBusy, setBillingBusy] = useState(false);
+  const [billingError, setBillingError] = useState("");
+  const [adminUser, setAdminUser] = useState(false);
+  const [deleteDraft, setDeleteDraft] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const [apps, setApps] = useState<ApplicationSummary[]>([]);
   const [appsError, setAppsError] = useState("");
   const [sending, setSending] = useState<string[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [tasks, setTasks] = useState<ApplyTask[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
+  const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
   const [answerBusy, setAnswerBusy] = useState<string[]>([]);
   const [answerError, setAnswerError] = useState("");
+  const [taskBusy, setTaskBusy] = useState<string[]>([]);
   const [skipped, setSkipped] = useState<FoundJob[]>([]);
   const [dismissed, setDismissed] = useState<FoundJob[]>([]);
   const [scanning, setScanning] = useState(false);
@@ -228,6 +245,7 @@ function Scout() {
         setPrefs(state.preferences ?? EMPTY_PREFS);
         setSettings(state.settings);
         setQuestions(state.questions ?? []);
+        setAdminUser(Boolean(state.admin));
         setSaved("saved");
       })
       .catch((e: unknown) => {
@@ -269,6 +287,159 @@ function Scout() {
       alive = false;
     };
   }, []);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .sources()
+      .then((found) => {
+        if (alive) setSources(found.sources);
+      })
+      .catch(() => {
+        if (alive) setSourcesError("Could not load your job sources.");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .integrations()
+      .then((found) => {
+        if (alive) setIntegrations(found.integrations);
+      })
+      .catch(() => {
+        if (alive) setTelegramError("Could not load your connections.");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const connectTelegram = async () => {
+    setTelegramError("");
+    setTelegramBusy(true);
+    try {
+      const link = await api.telegramLink();
+      window.open(link.url, "_blank", "noopener");
+    } catch (e) {
+      setTelegramError(e instanceof Error ? e.message : "Telegram could not be connected.");
+    } finally {
+      setTelegramBusy(false);
+    }
+  };
+
+  const disconnectTelegram = async () => {
+    setTelegramError("");
+    setTelegramBusy(true);
+    try {
+      await api.disconnectTelegram();
+      setIntegrations((all) => all.filter((i) => i.provider !== "telegram"));
+    } catch (e) {
+      setTelegramError(e instanceof Error ? e.message : "Telegram could not be disconnected.");
+    } finally {
+      setTelegramBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .onboarding()
+      .then((found) => {
+        if (alive) setOnboarding(found.onboarding);
+      })
+      .catch(() => {
+        // An older API has no onboarding route. Do not block the app on it.
+        if (alive) setOnboarding(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .billing()
+      .then((found) => {
+        if (alive) setBilling(found.billing);
+      })
+      .catch(() => {
+        // Billing may not be configured yet. Leave the card out instead of blocking.
+        if (alive) setBilling(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const upgrade = async () => {
+    setBillingError("");
+    setBillingBusy(true);
+    try {
+      const { authorizationUrl } = await api.checkout("pro");
+      window.location.href = authorizationUrl;
+    } catch (e) {
+      setBillingError(e instanceof Error ? e.message : "The payment page could not be opened.");
+      setBillingBusy(false);
+    }
+  };
+
+  const cancelPlan = async () => {
+    setBillingError("");
+    setBillingBusy(true);
+    try {
+      await api.cancelPlan();
+      const found = await api.billing();
+      setBilling(found.billing);
+    } catch (e) {
+      setBillingError(e instanceof Error ? e.message : "The plan could not be cancelled.");
+    } finally {
+      setBillingBusy(false);
+    }
+  };
+
+  const exportData = async () => {
+    setDeleteError("");
+    try {
+      const data = await api.exportAccount();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `job-scout-export-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : "Your data could not be exported.");
+    }
+  };
+
+  const deleteAccount = async () => {
+    setDeleteError("");
+    setDeleteBusy(true);
+    try {
+      await api.deleteAccount(deleteDraft.trim());
+      await authClient.signOut();
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : "Your account could not be deleted.");
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const toggleSource = async (source: SourceInfo, enabled: boolean) => {    setSourcesError("");
+    setSources((all) => all.map((s) => (s.id === source.id ? { ...s, enabled } : s)));
+    try {
+      await api.setSource(source.id, enabled);
+    } catch (e) {
+      setSources((all) => all.map((s) => (s.id === source.id ? { ...s, enabled: source.enabled } : s)));
+      setSourcesError(e instanceof Error ? e.message : "That source could not be changed.");
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -370,20 +541,19 @@ function Scout() {
 
   if (!prefs) {
     return (
-      <div className="app">
-        <main>
-          <section className="card">
-            <h2>{loadError ? "Could not load your settings" : "Loading your settings"}</h2>
-            {loadError ? (
-              <>
-                <p className="error" role="alert">{loadError}</p>
-                <button className="primary" type="button" onClick={() => window.location.reload()}>Try again</button>
-              </>
-            ) : (
-              <p className="hint">One moment.</p>
-            )}
-          </section>
-        </main>
+      <div className="page-load">
+        {loadError ? (
+          <>
+            <h2>Could not load your settings</h2>
+            <p className="hint" role="alert">{loadError}</p>
+            <button className="primary" type="button" onClick={() => window.location.reload()}>Try again</button>
+          </>
+        ) : (
+          <>
+            <h2>Loading your settings</h2>
+            <Loader size={28} />
+          </>
+        )}
       </div>
     );
   }
@@ -592,20 +762,26 @@ function Scout() {
   };
 
   const approveTask = async (task: ApplyTask) => {
+    setTaskBusy((all) => [...all, task.id]);
     try {
       await api.updateApplyTask(task.id, "approve");
       setTasks((all) => all.map((t) => (t.id === task.id ? { ...t, status: "approved" } : t)));
     } catch (e) {
       setJobsError(e instanceof Error ? e.message : "That task could not be approved.");
+    } finally {
+      setTaskBusy((all) => all.filter((id) => id !== task.id));
     }
   };
 
   const retryTask = async (task: ApplyTask) => {
+    setTaskBusy((all) => [...all, task.id]);
     try {
       await api.updateApplyTask(task.id, "retry");
       setTasks((all) => all.map((t) => (t.id === task.id ? { ...t, status: "queued", report: null } : t)));
     } catch (e) {
       setJobsError(e instanceof Error ? e.message : "That task could not be retried.");
+    } finally {
+      setTaskBusy((all) => all.filter((id) => id !== task.id));
     }
   };
 
@@ -647,7 +823,7 @@ function Scout() {
         <>
           <p className="hint">{kind.label}</p>
           <button type="button" onClick={() => queueForm(job)} disabled={busy}>
-            {busy ? "Adding to queue..." : "Fill form for me"}
+            {busy ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Adding to queue...</span> : "Fill form for me"}
           </button>
         </>
       );
@@ -667,7 +843,9 @@ function Scout() {
           )}
           <button type="button" onClick={() => showPreview(task)}>Show filled form</button>
           {preview?.taskId === task.id && <img className="form-shot" src={preview.url} alt="Filled application form" />}
-          <button type="button" className="primary" onClick={() => approveTask(task)}>Approve and submit</button>
+          <button type="button" className="primary" onClick={() => approveTask(task)} disabled={taskBusy.includes(task.id)}>
+            {taskBusy.includes(task.id) ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Submitting...</span> : "Approve and submit"}
+          </button>
         </>
       );
     }
@@ -676,7 +854,9 @@ function Scout() {
     return (
       <>
         <p className="error">{task.report?.reason ?? "The form could not be filled."}</p>
-        <button type="button" onClick={() => retryTask(task)}>Try again</button>
+        <button type="button" onClick={() => retryTask(task)} disabled={taskBusy.includes(task.id)}>
+          {taskBusy.includes(task.id) ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Trying again...</span> : "Try again"}
+        </button>
       </>
     );
   };
@@ -740,17 +920,6 @@ function Scout() {
     </label>
   );
 
-  const missing = [
-    !prefs.roles.length && "a role",
-    !prefs.workModes.length && "a work mode",
-    !prefs.locations.length && prefs.workModes.some((m) => m !== "Remote") && !prefs.relocate && "a location",
-    !prefs.email.trim() && "your email",
-    !prefs.phone.trim() && "your phone number",
-    !prefs.cvName && "your base CV",
-  ].filter(Boolean);
-  const ready = Math.round(((6 - missing.length) / 6) * 100);
-  const places = [...prefs.locations, ...(prefs.workModes.includes("Remote") ? ["Remote"] : [])];
-
   const rate = (jobId: string, patch: Partial<Feedback>) =>
     setFeedback((all) => {
       const old = all.find((f) => f.jobId === jobId) ?? { jobId, verdict: "good" as const, reasons: [], note: "" };
@@ -771,35 +940,56 @@ function Scout() {
   const shownJobs = jobFilter === "all" ? jobs : jobs.filter((job) => jobGroup(job) === jobFilter);
   const jobCount = (group: string) => jobs.filter((job) => jobGroup(job) === group).length;
 
+  // A new account finishes setup before it sees the dashboard.
+  if (onboarding && onboarding.onboarding_state !== "ready") {
+    return (
+      <Onboarding
+        profile={onboarding}
+        prefs={prefs}
+        onChangeCv={(cv) => setPrefs((p) => (p ? { ...p, ...cv } : p))}
+        onProfile={async (patch) => {
+          const saved = await api.saveOnboarding(patch);
+          setOnboarding(saved.onboarding);
+        }}
+        onPrefs={set}
+        onUploadCv={uploadCv}
+        onRemoveCv={removeCv}
+        onFinish={async () => {
+          await api.completeOnboarding();
+          setOnboarding((current) => (current ? { ...current, onboarding_state: "ready" } : current));
+        }}
+      />
+    );
+  }
+
   return (
     <div className="app">
-      <header className="hero">
-        <div className="radar" aria-hidden="true"><i /><i /><i /></div>
-        <div className="row">
-          <div className="brand"><span><Icon name="target" /></span> Job Scout</div>
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark"><Icon name="target" /></span>
+          Job Scout
+        </div>
+        <nav className="js-tabs">
+          {(adminUser ? [...TABS, "Admin" as const] : TABS).map((t) => (
+            <button type="button" className="js-tabs__t" key={t} aria-current={t === tab ? "page" : undefined} onClick={() => { setTab(t); window.scrollTo({ top: 0 }); }}>
+              <Icon name={t === "Admin" ? "shield" : t} /><span>{t}{t === "Jobs" && questions.length > 0 && <i className="nb">{questions.length}</i>}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="topbar-actions">
+          <span className={`save-state ${saved === "error" ? "bad" : ""}`} aria-live="polite">
+            {saved === "loading" ? "" : saved === "saving" ? "Saving..." : saved === "error" ? "Not saved" : "Saved"}
+          </span>
           <button className="link signout" type="button" onClick={() => authClient.signOut()}>Sign out</button>
-        </div>
-        <h1>{prefs.roles.length > 2 ? `${prefs.roles.slice(0, 2).join(", ")} and ${prefs.roles.length - 2} more` : prefs.roles.join(" and ") || "Pick a role to start"}</h1>
-        <div className="tags">
-          <span><Icon name="pin" />{places.join(", ") || "No location yet"}</span>
-          <span><Icon name="clock" />Last {prefs.maxAgeDays} {prefs.maxAgeDays === 1 ? "day" : "days"}</span>
-        </div>
-        <div className="meter">
-          <div className="row"><span>{missing.length ? "Setup" : "Setup complete"}</span><b>{ready}%</b></div>
-          <div className="bar"><div style={{ width: `${ready}%` }} /></div>
-          {missing.length > 0 && <p>Still needed: {missing.join(", ")}</p>}
         </div>
       </header>
 
-      <nav>
-        {TABS.map((t) => (
-          <button type="button" key={t} aria-current={t === tab ? "page" : undefined} onClick={() => { setTab(t); window.scrollTo({ top: 0 }); }}>
-            <Icon name={t} /><span>{t}{t === "Jobs" && questions.length > 0 && <i className="nb">{questions.length}</i>}</span>
-          </button>
-        ))}
-      </nav>
-
       <main key={tab}>
+        <div className="page-head">
+          <h1>{tab}</h1>
+          <p className="hint">{PAGE_HINTS[tab]}</p>
+        </div>
+        {tab === "Admin" && <Admin />}
         {tab === "Jobs" && (
           <>
             {questions.length > 0 && (
@@ -833,7 +1023,7 @@ function Scout() {
                           }}
                         />
                         <button type="button" onClick={() => void saveAnswer(q)} disabled={answerBusy.includes(q.id)}>
-                          {answerBusy.includes(q.id) ? "Saving..." : "Save answer"}
+                          {answerBusy.includes(q.id) ? <span className="btn-busy" aria-busy="true"><Loader size={14} />Saving...</span> : "Save answer"}
                         </button>
                       </div>
                     </div>
@@ -849,7 +1039,7 @@ function Scout() {
                   <p className="hint">{jobs.length ? `${jobs.length} fresh listings from your sources.` : "Nothing yet. The scout runs once a day."}</p>
                 </div>
                 <button className="link scan-now" type="button" onClick={scanNow} disabled={scanning}>
-                  {scanning ? "Starting..." : "Scan now"}
+                  {scanning ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Starting...</span> : "Scan now"}
                 </button>
               </div>
               {scanMessage && <p className="hint">{scanMessage}</p>}
@@ -906,7 +1096,7 @@ function Scout() {
                     {job.application_status !== "sent" && (
                       <div className="two actions job-actions">
                         <button type="button" onClick={() => prepareJob(job)} disabled={preparing.includes(job.id)}>
-                          {preparing.includes(job.id) ? "Preparing..." : job.application_id ? "Prepare again" : "Prepare application"}
+                          {preparing.includes(job.id) ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Preparing...</span> : job.application_id ? "Prepare again" : "Prepare application"}
                         </button>
                         {job.cv_file_id && (
                           <button type="button" onClick={() => openCv(job.cv_file_id as string)}>Download CV</button>
@@ -950,7 +1140,7 @@ function Scout() {
                             <>
                               <p className="hint">Application email: {job.apply_email}</p>
                               <button type="button" className="primary" disabled={sending.includes(job.application_id as string)} onClick={() => sendApp(job)}>
-                                {sending.includes(job.application_id as string) ? "Sending..." : "Send application"}
+                                {sending.includes(job.application_id as string) ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Sending...</span> : "Send application"}
                               </button>
                             </>
                           )}
@@ -1087,12 +1277,25 @@ function Scout() {
             </Card>
             <Card icon="Search" title="Where to look">
               <div className="list">
-                {SOURCES.map(([name, about]) => (
-                  <Toggle key={name} id={`src-${name}`} checked={prefs.sources.includes(name)} onChange={(on) => set("sources", on ? [...prefs.sources, name] : prefs.sources.filter((x) => x !== name))}>
-                    <b>{name}</b><small>{about}</small>
+                {sources.map((source) => (
+                  <Toggle
+                    key={source.id}
+                    id={`src-${source.id}`}
+                    checked={source.enabled}
+                    disabled={!source.catalog_enabled}
+                    onChange={(on) => void toggleSource(source, on)}
+                  >
+                    <b>{source.name}</b>
+                    <small>
+                      {source.catalog_enabled
+                        ? source.kind === "api" ? "Official feed" : source.kind === "rss" ? "RSS feed" : "Reads public listings"
+                        : "Not available yet"}
+                    </small>
                   </Toggle>
                 ))}
+                {sources.length === 0 && !sourcesError && <p className="hint">Loading your sources...</p>}
               </div>
+              {sourcesError && <p className="error" role="alert">{sourcesError}</p>}
               <Field label="Telegram channels" hint="Paste a public channel link. The scout reads every enabled channel each day.">
                 <div className="add">
                   <input
@@ -1127,6 +1330,78 @@ function Scout() {
                   </div>
                 )}
               </Field>
+            </Card>
+            <Card icon="link" title="Telegram" sub="Get approvals and run summaries in your Telegram chat.">
+              {integrations.some((i) => i.provider === "telegram" && i.status === "connected") ? (
+                <div className="channel-row">
+                  <p className="hint">Connected. Approvals and run summaries arrive here.</p>
+                  <button type="button" className="link" onClick={disconnectTelegram} disabled={telegramBusy}>
+                    {telegramBusy ? "Working..." : "Disconnect"}
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <p className="hint">Open the Job Scout bot and press Start to connect this account.</p>
+                  <button type="button" onClick={connectTelegram} disabled={telegramBusy}>
+                    {telegramBusy ? "Opening..." : "Connect Telegram"}
+                  </button>
+                </>
+              )}
+              {telegramError && <p className="error" role="alert">{telegramError}</p>}
+            </Card>
+            <Card icon="shield" title="Plan and billing">
+              {billing ? (
+                <>
+                  <p>
+                    <b>{billing.plan_name}</b>
+                    {billing.price_naira > 0 ? ` · ₦${billing.price_naira.toLocaleString()} per month` : " · free"}
+                  </p>
+                  <p className="hint">
+                    {billing.status === "canceled"
+                      ? "Cancelled. The plan runs until the end of the paid period."
+                      : billing.current_period_end
+                        ? `Renews on ${new Date(billing.current_period_end).toLocaleDateString()}`
+                        : "No renewal date."}
+                  </p>
+                  {billing.plan_id !== "pro" ? (
+                    <button type="button" className="primary" onClick={upgrade} disabled={billingBusy}>
+                      {billingBusy ? "Opening..." : "Upgrade to Pro"}
+                    </button>
+                  ) : billing.status === "active" ? (
+                    <button type="button" className="link" onClick={cancelPlan} disabled={billingBusy}>
+                      {billingBusy ? "Working..." : "Cancel plan"}
+                    </button>
+                  ) : null}
+                </>
+              ) : (
+                <p className="hint">Your plan is not loaded yet.</p>
+              )}
+              {billingError && <p className="error" role="alert">{billingError}</p>}
+            </Card>
+            <Card icon="About me" title="Your data" sub="Download everything we store, or delete your account for good.">
+              <div className="two actions">
+                <button type="button" onClick={() => void exportData()}>Export my data</button>
+              </div>
+              <Field label="Delete account" hint="This removes your profile, CVs, jobs and applications. Type DELETE to confirm.">
+                <div className="add">
+                  <input
+                    aria-label="Type DELETE to confirm"
+                    placeholder="DELETE"
+                    value={deleteDraft}
+                    onChange={(e) => setDeleteDraft(e.target.value)}
+                  />
+                  <button type="button" onClick={() => void deleteAccount()} disabled={deleteBusy || deleteDraft.trim() !== "DELETE"}>
+                    {deleteBusy ? "Deleting..." : "Delete"}
+                  </button>
+                </div>
+              </Field>
+              {deleteError && <p className="error" role="alert">{deleteError}</p>}
+            </Card>
+            <Card icon="doc" title="Legal">
+              <p className="hint">
+                <a href="/terms.html" target="_blank" rel="noreferrer">Terms of service</a> ·{" "}
+                <a href="/privacy.html" target="_blank" rel="noreferrer">Privacy policy</a>
+              </p>
             </Card>
             <Card icon="Applying" title="Sending">
               {settings && (
@@ -1255,13 +1530,9 @@ export default function App() {
 
   if (session.isPending) {
     return (
-      <div className="app">
-        <main>
-          <section className="card">
-            <h2>Checking your session</h2>
-            <p className="hint">One moment.</p>
-          </section>
-        </main>
+      <div className="page-load">
+        <h2>Checking your session</h2>
+        <Loader size={28} />
       </div>
     );
   }

@@ -1,10 +1,12 @@
 // Sends approved applications automatically, only after the gates in the brief are met.
+// Runs for one user so the worker can serve many accounts.
+import { pathToFileURL } from "node:url";
 import { Pool, type PoolClient } from "pg";
 import type { ApplicationDraft } from "../functions/api/lib/tailor";
-import { sendMail } from "../functions/api/lib/mail";
+import { sendApplicationEmail } from "../functions/api/lib/email";
 import { renderCv } from "../functions/api/lib/pdf";
-import { sendTelegram, telegramConfigured } from "../functions/api/lib/telegram";
 import type { Preferences } from "../src/types";
+import { notifyUser } from "./notify";
 
 try {
   process.loadEnvFile(".env.local");
@@ -12,35 +14,35 @@ try {
   // CI passes values in the environment.
 }
 
-const connectionString = process.env.SCOUT_DATABASE_URL ?? process.env.APP_DATABASE_URL ?? process.env.DATABASE_URL;
-const userId = process.env.SCOUT_USER_ID;
-if (!connectionString || !userId) throw new Error("Set the database URL and SCOUT_USER_ID.");
+export async function runAutoSendForUser(userId: string): Promise<{ sent: number; failed: number; note: string }> {
+  const connectionString = process.env.SCOUT_DATABASE_URL ?? process.env.APP_DATABASE_URL ?? process.env.DATABASE_URL;
+  if (!connectionString) throw new Error("Set the database URL.");
 
-const pool = new Pool({ connectionString, max: 1 });
-pool.on("error", (error) => console.error("Database pool error:", error.message));
+  const pool = new Pool({ connectionString, max: 1 });
+  pool.on("error", (error) => console.error("Database pool error:", error.message));
 
-async function withUser<T>(fn: (db: PoolClient) => Promise<T>): Promise<T> {
-  const db = await pool.connect();
-  try {
-    await db.query("begin");
-    await db.query("select set_config('app.user_id', $1, true)", [userId]);
-    const result = await fn(db);
-    await db.query("commit");
-    return result;
-  } catch (error) {
-    await db.query("rollback").catch(() => {});
-    throw error;
-  } finally {
-    db.release();
+  async function withUser<T>(fn: (db: PoolClient) => Promise<T>): Promise<T> {
+    const db = await pool.connect();
+    try {
+      await db.query("begin");
+      await db.query("select set_config('app.user_id', $1, true)", [userId]);
+      const result = await fn(db);
+      await db.query("commit");
+      return result;
+    } catch (error) {
+      await db.query("rollback").catch(() => {});
+      throw error;
+    } finally {
+      db.release();
+    }
   }
-}
 
-const today = new Date(Date.now() + 3_600_000).toISOString().slice(0, 10);
-let sent = 0;
-let failed = 0;
-let note = "";
+  const today = new Date(Date.now() + 3_600_000).toISOString().slice(0, 10);
+  let sent = 0;
+  let failed = 0;
+  let note = "";
 
-try {
+  try {
   const gate = await withUser(async (db) => {
     const prefs = (await db.query("select data from preferences")).rows[0].data as Preferences;
     const settings = (await db.query("select paused, auto_send_enabled, approvals_count, test_mode, test_email, daily_send_date, daily_send_count from settings")).rows[0];
@@ -124,12 +126,12 @@ try {
           emailBody: row.email_body ?? "",
         };
         const pdf = await renderCv(draft, gate.prefs);
-        await sendMail({
-          from: gate.prefs.email,
+        await sendApplicationEmail({
           to,
+          replyTo: gate.prefs.email,
           subject: gate.settings.test_mode ? `[TEST] ${draft.emailSubject}` : draft.emailSubject,
           body: draft.emailBody,
-          attachment: { fileName: `Franklyn Eziofor CV ${draft.cv.headline || "Role"}.pdf`, content: pdf },
+          attachment: { fileName: `${gate.prefs.fullName || "Applicant"} CV ${draft.cv.headline || "Role"}.pdf`, content: pdf },
         });
         await withUser(async (db) => {
           await db.query("update applications set status = 'sent', sent_at = now(), sent_to = $3, error = null, updated_at = now() where id = $1 and user_id = $2", [row.id, userId, to]);
@@ -155,10 +157,19 @@ try {
     }
   }
 } finally {
-  if (telegramConfigured() && (sent > 0 || failed > 0)) {
+  if (sent > 0 || failed > 0) {
     const text = `Job Scout auto-send\nSent: ${sent}. Failed: ${failed}.${note ? `\n${note}` : ""}`;
-    await sendTelegram(text).catch((error) => console.warn("telegram summary failed", error));
+    await notifyUser(userId, withUser, text);
   }
   console.log(`auto-send finished: sent ${sent}, failed ${failed}${note ? `, ${note}` : ""}`);
-  await pool.end();
+    await pool.end();
+  }
+  return { sent, failed, note };
+}
+
+// The CLI keeps working for one user. The daemon imports runAutoSendForUser.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const userId = process.env.SCOUT_USER_ID;
+  if (!userId) throw new Error("Set SCOUT_USER_ID to the auth user id.");
+  await runAutoSendForUser(userId);
 }

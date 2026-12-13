@@ -6,6 +6,7 @@ const FEED = "https://www.myjobmag.com/jobsxml.xml";
 const parser = new XMLParser({ ignoreAttributes: false, trimValues: true });
 
 export const myJobMag: Source = {
+  id: "myjobmag",
   name: "MyJobMag",
   async fetchJobs() {
     const res = await fetch(FEED, {

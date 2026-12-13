@@ -20,9 +20,9 @@
     <main>
       <div class="card">
         <h1>Privacy Policy</h1>
-        <p class="muted">Job Scout is a personal job search tool. Last updated 8 December 2026.</p>
+        <p class="muted">Job Scout is a job search assistant for job seekers in Nigeria. Last updated 12 December 2026.</p>
 
-        <p>Job Scout is operated by Eziofor Franklyn Okechukwu for his own use. It stores your job search details and helps you find and apply for jobs. This policy explains what is kept and why.</p>
+        <p>Job Scout is operated by Eziofor Franklyn Okechukwu. It stores your job search details and helps you find and apply for jobs. This policy explains what is kept, why, and the choices you have under the Nigeria Data Protection Act.</p>
 
         <h2>What is collected</h2>
         <ul>
@@ -30,14 +30,26 @@
           <li>Your job preferences, profile answers, contact details and writing settings.</li>
           <li>Your CV PDF, the text read from it, and metadata such as file size and upload time.</li>
           <li>Job adverts found for you, your feedback on them, application drafts, questions and answers.</li>
+          <li>Usage records for scans, AI calls, form fills and emails, so plan limits can be applied.</li>
+          <li>If you connect Telegram, your chat id. If you pay, a payment reference from Paystack. Card details stay with Paystack.</li>
           <li>Run logs and technical error records.</li>
         </ul>
 
-        <h2>Email access</h2>
-        <p>If you connect Gmail, Job Scout asks for read-only access. It searches only for alert emails from Jobberman and Indeed, and uses them to find job adverts. It does not read other messages, and it does not send, delete or change email. Access tokens are kept as deployment secrets, never in the browser. You can withdraw access at any time from your Google account permissions page.</p>
+        <h2>Email</h2>
+        <p>Applications are sent from the Job Scout sending address, with your own address as reply-to, so employer replies reach you. If you connect Gmail instead, Job Scout asks for the narrowest access it needs, uses it only to send your approved applications or read the job alert emails you chose, and never reads other messages. Access can be withdrawn at any time from your Google account permissions page.</p>
 
         <h2>Where data is stored</h2>
-        <p>Data is stored in Neon (Postgres database, authentication and object storage) in the United States, and the web app is hosted on Vercel. Each table is scoped to your user account and protected with row level security.</p>
+        <p>Data is stored in Neon (Postgres database, authentication and object storage) in the United States, the web app is hosted on Vercel, and the background worker runs on a cloud host. Each table is scoped to your user account and protected with row level security.</p>
+
+        <h2>Who else handles it</h2>
+        <ul>
+          <li>Neon for the database, sign-in and file storage.</li>
+          <li>Vercel for the web app and the cloud host for the worker.</li>
+          <li>Paystack for payments, when you buy a plan.</li>
+          <li>Telegram, if you connect it for notifications.</li>
+          <li>An email provider and an AI provider to send applications and draft them.</li>
+        </ul>
+        <p>Each one only receives what it needs for its part.</p>
 
         <h2>AI processing</h2>
         <p>When AI features are enabled, relevant CV and job text may be sent to the AI provider configured for the app, to extract details, score matches and draft applications. The provider in use is shown in the app.</p>
@@ -50,7 +62,7 @@
         </ul>
 
         <h2>Retention and your choices</h2>
-        <p>Data is kept until you delete it. You can ask for a copy, correction or deletion of your data, and you can disconnect Gmail, by writing to the contact below. Deleting your account removes your stored data, subject to backup copies that expire.</p>
+        <p>Data is kept until you delete it. In Settings you can download a full copy of your data at any time and delete your account, which removes your stored data, subject to backup copies that expire and records the law requires us to keep. You can also disconnect Telegram. Under the Nigeria Data Protection Act you may ask to see, correct or delete your data, or object to how it is used, by writing to the contact below. If you are not satisfied, you may complain to the Nigeria Data Protection Commission.</p>
 
         <h2>Security</h2>
         <p>Access requires your login. The database is reached only through a server API that verifies your session, and files are kept in a private bucket. No system is perfectly secure, so use a strong, unique password.</p>

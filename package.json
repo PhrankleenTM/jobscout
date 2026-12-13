@@ -6,11 +6,13 @@
     "scripts": {
         "dev": "vite",
         "build": "tsc --noEmit && vite build",
-        "test": "tsx --test test/rules.test.ts test/apply-kind.test.ts test/answers.test.ts",
+        "test": "tsx --test test/rules.test.ts test/apply-kind.test.ts test/answers.test.ts test/preferences.test.ts test/plans.test.ts test/queue.test.ts test/secrets.test.ts test/paystack.test.ts",
         "test:form": "tsx --test test/form-fill.test.ts",
         "apply-form": "tsx worker/apply-form.ts",
         "auto-send": "tsx worker/auto-send.ts",
         "process-apply": "tsx worker/process-apply.ts",
+        "worker": "tsx worker/daemon.ts",
+        "migrate": "tsx scripts/migrate.ts",
         "scout": "tsx worker/run.ts",
         "gmail-auth": "tsx worker/gmail-auth.ts",
         "prepare-apps": "tsx worker/prepare.ts"
@@ -30,7 +32,8 @@
         "pdfjs-dist": "^6.2.0",
         "pg": "^8.23.1",
         "react": "^19.0.0",
-        "react-dom": "^19.0.0"
+        "react-dom": "^19.0.0",
+        "zod": "^4.6.7"
     },
     "devDependencies": {
         "@types/node": "^26.6.11",

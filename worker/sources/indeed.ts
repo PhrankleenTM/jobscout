@@ -54,6 +54,7 @@ export function parseIndeedEmail(html: string, subject: string, postedAt: string
 }
 
 export const indeedAlerts: Source = {
+  id: "indeed",
   name: "Indeed email alerts",
   async fetchJobs() {
     const gmail = gmailClient();

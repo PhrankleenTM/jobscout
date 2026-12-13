@@ -1,8 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkJob } from "../src/rules";
-import { DEFAULTS } from "../src/defaults";
+import { EMPTY_PREFERENCES } from "../shared/defaults";
 import type { Job } from "../src/types";
+
+const DEFAULTS = {
+  ...EMPTY_PREFERENCES,
+  roles: ["Frontend developer"],
+  locations: ["Lagos"],
+  blockedCompanies: ["Rotic Aluminium Extrusion"],
+};
 
 const now = new Date("2026-12-07T20:00:00Z");
 const job: Job = {

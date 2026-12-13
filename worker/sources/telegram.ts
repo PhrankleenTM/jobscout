@@ -82,6 +82,7 @@ async function readChannel(username: string, roles: string[]): Promise<SourceJob
 }
 
 export const telegramChannels: Source = {
+  id: "telegram",
   name: "Telegram channels",
   async fetchJobs(context) {
     const channels = context.telegramChannels ?? [];

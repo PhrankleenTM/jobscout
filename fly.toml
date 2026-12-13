@@ -1,0 +1,24 @@
+# Staging worker on Fly.io. Deploy with:
+#   fly launch --no-deploy --name jobscout-worker-staging   (once)
+#   fly secrets import < .env.staging                       (secrets)
+#   fly deploy
+app = "jobscout-worker-staging"
+primary_region = "jnb"
+
+[build]
+  dockerfile = "Dockerfile.worker"
+
+[processes]
+  worker = "npm run worker"
+
+[env]
+  NODE_ENV = "production"
+  WORKER_POLL_MS = "5000"
+
+[[vm]]
+  size = "shared-cpu-2x"
+  memory = "2gb"
+
+[[restart]]
+  policy = "on-failure"
+  retries = 10

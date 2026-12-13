@@ -10,5 +10,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": false
   },
-  "include": ["src", "functions", "api", "test", "worker", "neon.ts"]
+  "include": ["src", "shared", "functions", "api", "test", "worker", "neon.ts"]
 }

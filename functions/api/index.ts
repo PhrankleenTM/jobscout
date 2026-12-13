@@ -1,14 +1,15 @@
 import { Hono } from "hono";
-import { Pool, type PoolClient } from "pg";
+import { randomBytes } from "node:crypto";import { Pool, type PoolClient } from "pg";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { attachDatabasePool } from "@neon/functions";
 import { classifyApplyLink } from "./lib/apply-kind";
 import { answerKey } from "./lib/answers";
+import { paystackEventId, verifyPaystackSignature, type PaystackEvent } from "./lib/paystack";
 import { cvFileName, renderCv } from "./lib/pdf";
-import { sendMail } from "./lib/mail";
-import { answerCallback, editTelegram, sendTelegram, telegramConfigured } from "./lib/telegram";
+import { sendApplicationEmail } from "./lib/email";
+import { answerCallback, editTelegram, sendTelegramTo } from "./lib/telegram";
 import { generateApplication, verifyTruth, type JobInput } from "./lib/tailor";
 
 const ORIGINS = (process.env.APP_ORIGINS ?? "")
@@ -89,7 +90,7 @@ async function authenticate(header: string | undefined): Promise<Claims | null> 
 }
 
 app.use("/api/*", async (c, next) => {
-  if (c.req.path === "/api/telegram/webhook") return next();
+  if (c.req.path === "/api/telegram/webhook" || c.req.path === "/api/billing/webhook") return next();
   const claims = await authenticate(c.req.header("authorization"));
   if (!claims) return c.json({ error: "Unauthorized" }, 401);
   c.set("claims", claims);
@@ -112,6 +113,14 @@ async function withUser<T>(userId: string, fn: (db: PoolClient) => Promise<T>): 
   }
 }
 
+/** The user's linked Telegram chat, or the personal chat for the original bot. */
+async function telegramChat(userId: string): Promise<string | null> {
+  const row = await withUser(userId, (db) =>
+    db.query("select external_id from integrations where user_id = $1 and provider = 'telegram' and status = 'connected' limit 1", [userId]),
+  );
+  return (row.rows[0]?.external_id as string | undefined) ?? (userId === process.env.SCOUT_USER_ID ? process.env.TELEGRAM_CHAT_ID ?? null : null);
+}
+
 app.get("/health", (c) => c.json({ ok: true }));
 
 app.get("/api/me", (c) => {
@@ -123,6 +132,18 @@ app.get("/api/state", async (c) => {
   const id = c.get("claims").sub;
   const state = await withUser(id, async (db) => {
     await db.query("insert into settings (user_id) values ($1) on conflict (user_id) do nothing", [id]);
+    // First load also creates the account shell for a new user.
+    await db.query("insert into profiles (user_id) values ($1) on conflict (user_id) do nothing", [id]);
+    await db.query(
+      "insert into subscriptions (user_id, plan_id, provider, status) values ($1, 'free', 'manual', 'active') on conflict (user_id) do nothing",
+      [id],
+    );
+    await db.query(
+      `insert into user_sources (user_id, source_id, enabled)
+       select $1, id, true from source_catalog where id in ('myjobmag', 'hotnigerianjobs', 'remotive')
+       on conflict do nothing`,
+      [id],
+    );
     const prefs = await db.query("select data from preferences where user_id = $1", [id]);
     const settings = await db.query(
       "select paused, test_mode, test_email, auto_send_enabled, approvals_count, daily_send_date, daily_send_count from settings where user_id = $1",
@@ -142,27 +163,372 @@ app.get("/api/state", async (c) => {
        limit 50`,
       [id],
     );
+    const admin = await db.query<{ admin: boolean }>("select is_admin() as admin");
     return {
       preferences: prefs.rows[0]?.data ?? null,
       settings: settings.rows[0] ?? null,
       cv: cv.rows[0] ?? null,
       questions: questions.rows,
+      admin: admin.rows[0]?.admin ?? false,
     };
   });
 
   let cvUrl: string | null = null;
   if (state.cv) {
-    cvUrl = await getSignedUrl(
-      s3,
-      new GetObjectCommand({ Bucket: state.cv.bucket, Key: state.cv.object_key }),
-      { expiresIn: 600 },
-    );
+    try {
+      cvUrl = await getSignedUrl(
+        s3,
+        new GetObjectCommand({ Bucket: state.cv.bucket, Key: state.cv.object_key }),
+        { expiresIn: 600 },
+      );
+    } catch (error) {
+      // A missing storage configuration must not break the whole settings load.
+      console.warn("CV link could not be signed:", error instanceof Error ? error.message : error);
+    }
   }
   return c.json({ ...state, cvUrl });
 });
 
-app.get("/api/questions", async (c) => {
+const ONBOARDING_STATES = ["started", "profile", "cv", "preferences", "integrations", "plan", "ready"] as const;
+
+app.get("/api/onboarding", async (c) => {
   const id = c.get("claims").sub;
+  const row = await withUser(id, async (db) => {
+    await db.query("insert into profiles (user_id) values ($1) on conflict (user_id) do nothing", [id]);
+    const found = await db.query(
+      `select p.onboarding_state, p.full_name, p.phone, p.country, p.timezone, p.marketing_consent, p.terms_accepted_at,
+              coalesce(s.plan_id, 'free') as plan_id, pl.name as plan_name,
+              exists (select 1 from cv_files cv where cv.user_id = p.user_id and cv.is_current) as has_cv
+       from profiles p
+       left join subscriptions s on s.user_id = p.user_id
+       left join plans pl on pl.id = s.plan_id
+       where p.user_id = $1`,
+      [id],
+    );
+    return found.rows[0];
+  });
+  return c.json({ onboarding: row });
+});
+
+app.patch("/api/onboarding", async (c) => {
+  const id = c.get("claims").sub;
+  const body = await c.req
+    .json<{
+      fullName?: string;
+      phone?: string;
+      country?: string;
+      timezone?: string;
+      marketingConsent?: boolean;
+      acceptTerms?: boolean;
+      state?: string;
+    }>()
+    .catch(() => null);
+  if (!body) return c.json({ error: "Expected profile fields." }, 400);
+  if (body.state && !ONBOARDING_STATES.includes(body.state as (typeof ONBOARDING_STATES)[number])) {
+    return c.json({ error: "Unknown onboarding step." }, 400);
+  }
+  if (body.fullName !== undefined && body.fullName.trim().length > 120) return c.json({ error: "That name is too long." }, 400);
+  if (body.phone !== undefined && body.phone.trim().length > 40) return c.json({ error: "That phone number is too long." }, 400);
+  if (body.timezone !== undefined && body.timezone.trim().length > 60) return c.json({ error: "That timezone is too long." }, 400);
+
+  const row = await withUser(id, async (db) => {
+    await db.query("insert into profiles (user_id) values ($1) on conflict (user_id) do nothing", [id]);
+    const updated = await db.query(
+      `update profiles set
+         full_name = coalesce($2, full_name),
+         phone = coalesce($3, phone),
+         country = coalesce($4, country),
+         timezone = coalesce($5, timezone),
+         marketing_consent = coalesce($6, marketing_consent),
+         terms_accepted_at = case when $7 then coalesce(terms_accepted_at, now()) else terms_accepted_at end,
+         onboarding_state = coalesce($8, onboarding_state),
+         updated_at = now()
+       where user_id = $1
+       returning onboarding_state, full_name, phone, country, timezone, marketing_consent, terms_accepted_at`,
+      [
+        id,
+        body.fullName?.trim() ?? null,
+        body.phone?.trim() ?? null,
+        body.country?.trim() ?? null,
+        body.timezone?.trim() ?? null,
+        body.marketingConsent ?? null,
+        body.acceptTerms ?? false,
+        body.state ?? null,
+      ],
+    );
+    return updated.rows[0];
+  });
+  return c.json({ onboarding: row });
+});
+
+app.post("/api/onboarding/complete", async (c) => {
+  const id = c.get("claims").sub;
+  const result = await withUser(id, async (db) => {
+    const profile = await db.query("select full_name, terms_accepted_at from profiles where user_id = $1", [id]);
+    const prefs = await db.query("select data from preferences where user_id = $1", [id]);
+    const cv = await db.query("select 1 from cv_files where user_id = $1 and is_current limit 1", [id]);
+    const name = String(profile.rows[0]?.full_name ?? "").trim() || String(prefs.rows[0]?.data?.fullName ?? "").trim();
+    if (!name) return { error: "Add your full name first." };
+    if (!cv.rows[0]) return { error: "Upload your CV first." };
+    if (!profile.rows[0]?.terms_accepted_at) return { error: "Accept the terms first." };
+    await db.query(
+      "update profiles set onboarding_state = 'ready', full_name = $2, updated_at = now() where user_id = $1",
+      [id, name],
+    );
+    return { ok: true };
+  });
+  if ("error" in result) return c.json({ error: result.error }, 400);
+  return c.json(result);
+});
+
+app.get("/api/billing", async (c) => {
+  const id = c.get("claims").sub;
+  const row = await withUser(id, (db) =>
+    db.query(
+      `select s.plan_id, s.provider, s.status, s.current_period_end, s.trial_ends_at,
+              p.name as plan_name, p.price_naira, p.limits
+       from subscriptions s join plans p on p.id = s.plan_id
+       where s.user_id = $1`,
+      [id],
+    ),
+  );
+  return c.json({ billing: row.rows[0] ?? null });
+});
+
+app.post("/api/billing/checkout", async (c) => {
+  const claims = c.get("claims");
+  const id = claims.sub;
+  const body = await c.req.json<{ planId?: string }>().catch(() => null);
+  const planId = body?.planId ?? "pro";
+  const secret = process.env.PAYSTACK_SECRET_KEY;
+  const planCode = process.env.PAYSTACK_PLAN_PRO;
+  const email = claims.email ?? "";
+  if (!secret || !planCode) return c.json({ error: "Billing is not set up yet." }, 503);
+  if (!email) return c.json({ error: "Your account needs an email address first." }, 400);
+
+  const plan = await withUser(id, async (db) => {
+    const found = await db.query<{ id: string; price_naira: number }>("select id, price_naira from plans where id = $1", [planId]);
+    return found.rows[0] ?? null;
+  });
+  if (!plan || plan.price_naira <= 0) return c.json({ error: "That plan cannot be bought." }, 400);
+
+  const origin = (process.env.APP_PUBLIC_URL ?? ORIGINS[0] ?? "").replace(/\/+$/, "");
+  try {
+    const res = await fetch("https://api.paystack.co/transaction/initialize", {
+      method: "POST",
+      headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        email,
+        amount: plan.price_naira * 100,
+        plan: planCode,
+        callback_url: origin ? `${origin}/?billing=done` : undefined,
+        metadata: { user_id: id, plan_id: plan.id },
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      status?: boolean;
+      message?: string;
+      data?: { authorization_url?: string; reference?: string };
+    };
+    if (!res.ok || !data.status || !data.data?.authorization_url || !data.data.reference) {
+      return c.json({ error: data.message ?? "The payment page could not be opened." }, 502);
+    }
+    await withUser(id, (db) =>
+      db.query("update subscriptions set provider = 'paystack', provider_ref = $2, updated_at = now() where user_id = $1", [
+        id,
+        data.data!.reference,
+      ]),
+    );
+    return c.json({ authorizationUrl: data.data.authorization_url });
+  } catch (error) {
+    console.error("paystack initialize failed", error);
+    return c.json({ error: "The payment page could not be opened. Try again." }, 502);
+  }
+});
+
+app.post("/api/billing/cancel", async (c) => {
+  const id = c.get("claims").sub;
+  const row = await withUser(id, async (db) => {
+    const updated = await db.query(
+      `update subscriptions set status = 'canceled', updated_at = now()
+       where user_id = $1 and status = 'active' returning plan_id, status, current_period_end`,
+      [id],
+    );
+    return updated.rows[0] ?? null;
+  });
+  if (!row) return c.json({ error: "There is no active plan to cancel." }, 400);
+  return c.json({ subscription: row });
+});
+
+app.post("/api/billing/webhook", async (c) => {
+  const secret = process.env.PAYSTACK_SECRET_KEY;
+  if (!secret) return c.json({ ok: false }, 503);
+  const raw = await c.req.text();
+  const signature = c.req.header("x-paystack-signature");
+  if (!verifyPaystackSignature(raw, signature, secret)) return c.json({ ok: false }, 401);
+
+  const event = JSON.parse(raw) as PaystackEvent;
+  const reference = String(event.data?.reference ?? event.data?.subscription_code ?? "unknown");
+  const eventId = paystackEventId(event);
+
+  const fresh = await pool.query(
+    "insert into billing_events (id, provider, payload) values ($1, 'paystack', $2::jsonb) on conflict (id) do nothing returning id",
+    [eventId, raw],
+  );
+  if (!fresh.rows[0]) return c.json({ ok: true });
+
+  if (event.event === "charge.success") {
+    let userId = event.data?.metadata?.user_id ?? null;
+    if (!userId) {
+      const lookup = await pool.query<{ user_id: string | null }>("select user_for_billing_ref($1) as user_id", [reference]);
+      userId = lookup.rows[0]?.user_id ?? null;
+    }
+    if (userId) {
+      await withUser(userId, async (db) => {
+        await db.query(
+          `update subscriptions
+           set plan_id = 'pro', provider = 'paystack', status = 'active', provider_ref = $2,
+               current_period_end = now() + interval '30 days', updated_at = now()
+           where user_id = $1`,
+          [userId, reference],
+        );
+        await db.query(
+          "insert into notifications (user_id, kind, title, body, status, sent_at) values ($1, 'billing', 'Payment received', 'Your Job Scout plan is active.', 'sent', now())",
+          [userId],
+        );
+      });
+    }
+  }
+
+  return c.json({ ok: true });
+});
+
+async function isAdmin(userId: string): Promise<boolean> {
+  const row = await withUser(userId, (db) => db.query<{ admin: boolean }>("select is_admin() as admin"));
+  return Boolean(row.rows[0]?.admin);
+}
+
+app.get("/api/admin/overview", async (c) => {
+  const id = c.get("claims").sub;
+  if (!(await isAdmin(id))) return c.json({ error: "Admins only." }, 403);
+  const data = await withUser(id, async (db) => {
+    const depth = await db.query<{ depth: Record<string, number> }>("select queue.admin_depth() as depth");
+    const counts = await db.query(
+      `select
+         (select count(*)::int from profiles) as users,
+         (select count(*)::int from subscriptions where status = 'active') as active_plans,
+         (select count(*)::int from apply_tasks where status in ('blocked', 'failed')) as stuck_tasks,
+         (select count(*)::int from questions where status = 'open') as open_questions`,
+    );
+    const jobs = await db.query("select * from queue.admin_recent_jobs(15)");
+    return { depth: depth.rows[0]?.depth ?? {}, ...counts.rows[0], jobs: jobs.rows };
+  });
+  return c.json(data);
+});
+
+app.get("/api/admin/users", async (c) => {
+  const id = c.get("claims").sub;
+  if (!(await isAdmin(id))) return c.json({ error: "Admins only." }, 403);
+  const query = (c.req.query("q") ?? "").trim();
+  const rows = await withUser(id, (db) => db.query("select * from admin_user_list($1, 50)", [query]));
+  return c.json({ users: rows.rows });
+});
+
+app.post("/api/admin/users/:userId/pause", async (c) => {
+  const id = c.get("claims").sub;
+  if (!(await isAdmin(id))) return c.json({ error: "Admins only." }, 403);
+  const body = await c.req.json<{ paused?: boolean }>().catch(() => null);
+  if (typeof body?.paused !== "boolean") return c.json({ error: "Expected paused true or false" }, 400);
+  const target = c.req.param("userId");
+  const done = await withUser(id, async (db) => {
+    const result = await db.query<{ ok: boolean }>("select admin_set_pause($1, $2) as ok", [target, body.paused]);
+    await db.query(
+      "insert into audit_log (actor_id, user_id, action, metadata) values ($1, $2, $3, $4::jsonb)",
+      [id, target, body.paused ? "admin.pause_user" : "admin.resume_user", JSON.stringify({})],
+    );
+    return Boolean(result.rows[0]?.ok);
+  });
+  return c.json({ ok: done });
+});
+
+app.post("/api/admin/jobs/:jobId/retry", async (c) => {
+  const id = c.get("claims").sub;
+  if (!(await isAdmin(id))) return c.json({ error: "Admins only." }, 403);
+  const jobId = c.req.param("jobId");
+  const retried = await withUser(id, async (db) => {
+    const result = await db.query<{ ok: boolean }>("select queue.admin_retry_job($1) as ok", [jobId]);
+    if (result.rows[0]?.ok) {
+      await db.query(
+        "insert into audit_log (actor_id, user_id, action, metadata) values ($1, null, 'admin.retry_job', $2::jsonb)",
+        [id, JSON.stringify({ jobId })],
+      );
+    }
+    return Boolean(result.rows[0]?.ok);
+  });
+  if (!retried) return c.json({ error: "That job is not failed or does not exist." }, 400);
+  return c.json({ ok: true });
+});
+
+app.get("/api/admin/audit", async (c) => {
+  const id = c.get("claims").sub;
+  if (!(await isAdmin(id))) return c.json({ error: "Admins only." }, 403);
+  const rows = await withUser(id, (db) =>
+    db.query("select id, actor_id, user_id, action, metadata, created_at from audit_log order by created_at desc limit 50"),
+  );
+  return c.json({ entries: rows.rows });
+});
+
+// Your data, in one file, or gone for good.
+app.get("/api/account/export", async (c) => {
+  const id = c.get("claims").sub;
+  const data = await withUser(id, async (db) => {
+    const tables = [
+      "preferences",
+      "cv_files",
+      "jobs",
+      "applications",
+      "feedback",
+      "questions",
+      "saved_answers",
+      "settings",
+      "telegram_channels",
+      "apply_tasks",
+      "profiles",
+      "subscriptions",
+      "usage_events",
+      "notifications",
+      "user_sources",
+    ] as const;
+    const out: Record<string, unknown> = { exported_at: new Date().toISOString(), user_id: id };
+    for (const table of tables) {
+      const rows = await db.query(`select * from ${table} where user_id = $1`, [id]);
+      out[table] = rows.rows;
+    }
+    const integrations = await db.query(
+      "select provider, status, external_id, metadata, created_at, updated_at from integrations where user_id = $1",
+      [id],
+    );
+    out.integrations = integrations.rows;
+    return out;
+  });
+  c.header("content-disposition", `attachment; filename="job-scout-export-${new Date().toISOString().slice(0, 10)}.json"`);
+  return c.json(data);
+});
+
+app.delete("/api/account", async (c) => {
+  const id = c.get("claims").sub;
+  const body = await c.req.json<{ confirm?: string }>().catch(() => null);
+  if (body?.confirm !== "DELETE") return c.json({ error: "Type DELETE to confirm." }, 400);
+  const done = await withUser(id, async (db) => {
+    const result = await db.query<{ ok: boolean }>("select delete_account() as ok");
+    return Boolean(result.rows[0]?.ok);
+  });
+  if (!done) return c.json({ error: "The account could not be deleted." }, 500);
+  return c.json({ ok: true });
+});
+
+app.get("/api/questions", async (c) => {  const id = c.get("claims").sub;
   const questions = await withUser(id, (db) =>
     db.query(
       `select q.id, q.job_id, q.question, q.context, q.answer_key, q.created_at,
@@ -494,8 +860,10 @@ app.post("/api/applications/prepare", async (c) => {
     return { ...row.rows[0], file_name: fileName };
   });
 
-  if (telegramConfigured()) {
-    await sendTelegram(
+  const chatId = await telegramChat(id);
+  if (chatId) {
+    await sendTelegramTo(
+      chatId,
       `New application ready: ${input.title} at ${input.company}.\nScore ${loaded.job.score ?? "not scored"}. Approve or skip?`,
       [
         [
@@ -590,6 +958,75 @@ app.delete("/api/channels/:channelId", async (c) => {
   await withUser(id, (db) =>
     db.query("delete from telegram_channels where id = $1 and user_id = $2", [c.req.param("channelId"), id]),
   );
+  return c.json({ ok: true });
+});
+
+// Sources come from the catalog. A user can only switch on what the platform allows.
+app.get("/api/sources", async (c) => {
+  const id = c.get("claims").sub;
+  const rows = await withUser(id, (db) =>
+    db.query(
+      `select s.id, s.name, s.kind, s.enabled as catalog_enabled, s.notes,
+              coalesce(us.enabled, false) as enabled
+       from source_catalog s
+       left join user_sources us on us.source_id = s.id and us.user_id = $1
+       order by s.name`,
+      [id],
+    ),
+  );
+  return c.json({ sources: rows.rows });
+});
+
+app.put("/api/sources/:sourceId", async (c) => {
+  const id = c.get("claims").sub;
+  const sourceId = c.req.param("sourceId");
+  const body = await c.req.json<{ enabled?: boolean }>().catch(() => null);
+  if (typeof body?.enabled !== "boolean") return c.json({ error: "Expected enabled true or false" }, 400);
+
+  const row = await withUser(id, async (db) => {
+    const catalog = await db.query("select id from source_catalog where id = $1 and enabled", [sourceId]);
+    if (!catalog.rows[0]) return null;
+    const saved = await db.query(
+      `insert into user_sources (user_id, source_id, enabled) values ($1, $2, $3)
+       on conflict (user_id, source_id) do update set enabled = excluded.enabled
+       returning source_id, enabled`,
+      [id, sourceId, body.enabled],
+    );
+    return saved.rows[0];
+  });
+  if (!row) return c.json({ error: "That source is not available." }, 404);
+  return c.json({ source: row });
+});
+
+app.get("/api/integrations", async (c) => {
+  const id = c.get("claims").sub;
+  const rows = await withUser(id, (db) =>
+    db.query(
+      "select provider, status, external_id, metadata, updated_at from integrations where user_id = $1 order by provider",
+      [id],
+    ),
+  );
+  return c.json({ integrations: rows.rows });
+});
+
+app.post("/api/integrations/telegram/link", async (c) => {
+  const id = c.get("claims").sub;
+  const bot = (process.env.TELEGRAM_BOT_USERNAME ?? "").replace(/^@/, "").trim();
+  if (!bot) return c.json({ error: "Telegram is not set up yet." }, 503);
+
+  const token = randomBytes(24).toString("hex");
+  await withUser(id, (db) =>
+    db.query(
+      "insert into integration_links (token, user_id, provider, expires_at) values ($1, $2, 'telegram', now() + interval '15 minutes')",
+      [token, id],
+    ),
+  );
+  return c.json({ url: `https://t.me/${bot}?start=${token}`, expiresInMinutes: 15 });
+});
+
+app.delete("/api/integrations/telegram", async (c) => {
+  const id = c.get("claims").sub;
+  await withUser(id, (db) => db.query("delete from integrations where user_id = $1 and provider = 'telegram'", [id]));
   return c.json({ ok: true });
 });
 
@@ -709,9 +1146,9 @@ app.post("/api/applications/:applicationId/send", async (c) => {
       if (bytes) attachment = { fileName: file.file_name, content: Buffer.from(bytes) };
     }
 
-    const sent = await sendMail({
-      from: loaded.prefs.email,
+    const sent = await sendApplicationEmail({
       to,
+      replyTo: loaded.prefs.email,
       subject: loaded.test_mode ? `[TEST] ${loaded.email_subject ?? `Application for ${loaded.title}`}` : (loaded.email_subject ?? `Application for ${loaded.title}`),
       body: loaded.email_body ?? "",
       attachment,
@@ -728,7 +1165,7 @@ app.post("/api/applications/:applicationId/send", async (c) => {
         [id, today],
       );
     });
-    return c.json({ ok: true, to, testMode: Boolean(loaded.test_mode), gmailId: sent.id });
+    return c.json({ ok: true, to, testMode: Boolean(loaded.test_mode), messageId: sent.id });
   } catch (error) {
     await withUser(id, (db) =>
       db.query("update applications set status = 'approved', error = $3, updated_at = now() where id = $1 and user_id = $2", [
@@ -748,21 +1185,43 @@ interface TelegramUpdate {
     data?: string;
     message?: { chat?: { id?: number }; message_id?: number; text?: string };
   };
-  message?: { chat?: { id?: number }; text?: string };
+  message?: { chat?: { id?: number }; text?: string; from?: { username?: string } };
 }
 
 app.post("/api/telegram/webhook", async (c) => {
-  if (!telegramConfigured()) return c.json({ ok: false }, 503);
+  if (!process.env.TELEGRAM_BOT_TOKEN) return c.json({ ok: false }, 503);
   const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
   if (!secret || c.req.header("x-telegram-bot-api-secret-token") !== secret) return c.json({ ok: false }, 401);
 
   const update = await c.req.json<TelegramUpdate>().catch(() => null);
   if (!update) return c.json({ ok: true });
   const chatId = String(update.callback_query?.message?.chat?.id ?? update.message?.chat?.id ?? "");
-  if (chatId !== String(process.env.TELEGRAM_CHAT_ID)) return c.json({ ok: true });
+  if (!chatId) return c.json({ ok: true });
 
-  const userId = process.env.SCOUT_USER_ID;
-  if (!userId) return c.json({ ok: false }, 503);
+  const text = update.message?.text ?? "";
+
+  // Linking a chat happens before we know who the user is.
+  const start = text.match(/^\/start\s+([a-f0-9]{16,})$/i);
+  if (start) {
+    const result = await pool.query<{ user_id: string | null }>(
+      "select consume_integration_link($1, $2, $3::jsonb) as user_id",
+      [start[1], chatId, JSON.stringify({ username: update.message?.from?.username ?? null })],
+    );
+    const linked = result.rows[0]?.user_id;
+    await sendTelegramTo(
+      chatId,
+      linked
+        ? "Connected to Job Scout. Send /scan to look for jobs. Approvals arrive here."
+        : "That link is invalid or expired. Create a new one in Settings.",
+    ).catch(() => {});
+    return c.json({ ok: true });
+  }
+
+  const linkedRow = await pool.query<{ user_id: string | null }>("select user_for_integration('telegram', $1) as user_id", [chatId]);
+  const linkedUser = linkedRow.rows[0]?.user_id ?? null;
+  const personalChat = chatId === String(process.env.TELEGRAM_CHAT_ID);
+  const userId = linkedUser ?? (personalChat ? process.env.SCOUT_USER_ID ?? null : null);
+  if (!userId) return c.json({ ok: true });
 
   if (update.callback_query) {
     const [action, applicationId] = String(update.callback_query.data ?? "").split(":");
@@ -781,12 +1240,14 @@ app.post("/api/telegram/webhook", async (c) => {
   }
 
   if (update.message) {
-    const text = update.message.text ?? "";
     if (/^\/scan\b/i.test(text)) {
-      const started = await dispatchWorkflow("scout.yml");
-      await sendTelegram(started.ok ? "Scan started. New jobs will appear shortly." : started.error ?? "The scan could not be started.").catch(() => {});
+      const jobId = await withUser(userId, async (db) => {
+        const result = await db.query<{ job: string | null }>("select queue.request_scan() as job");
+        return result.rows[0]?.job ?? null;
+      });
+      await sendTelegramTo(chatId, jobId ? "Scan started. New jobs will appear shortly." : "Scanning is paused. Turn it back on in Settings.").catch(() => {});
     } else {
-      await sendTelegram("Job Scout is connected. Send /scan to look for jobs now. Approvals arrive here.").catch(() => {});
+      await sendTelegramTo(chatId, "Job Scout is connected. Send /scan to look for jobs now. Approvals arrive here.").catch(() => {});
     }
   }
   return c.json({ ok: true });
@@ -860,7 +1321,7 @@ app.post("/api/apply-tasks", async (c) => {
     );
     return inserted.rows[0];
   });
-  if (task.status === "queued") await dispatchWorkflow("apply.yml");
+  if (task.status === "queued") await withUser(id, (db) => db.query("select queue.request_work('apply')"));
   return c.json({ task });
 });
 
@@ -883,41 +1344,19 @@ app.patch("/api/apply-tasks/:taskId", async (c) => {
     return updated.rows[0] ?? null;
   });
   if (!row) return c.json({ error: "That task cannot do that right now." }, 400);
+  await withUser(id, (db) => db.query("select queue.request_work('apply')"));
   return c.json({ task: row });
 });
 
-/** Starts a workflow on GitHub. Used by Scan now, the form queue and Telegram /scan. */
-async function dispatchWorkflow(workflow: "scout.yml" | "apply.yml"): Promise<{ ok: boolean; error?: string }> {
-  const token = process.env.GITHUB_DISPATCH_TOKEN;
-  if (!token) return { ok: false, error: "This is not set up yet." };
-  const repo = process.env.GITHUB_REPO ?? "PhrankleenTM/jobscout";
-  try {
-    const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        accept: "application/vnd.github+json",
-        "x-github-api-version": "2022-11-28",
-        "content-type": "application/json",
-        "user-agent": "job-scout",
-      },
-      body: JSON.stringify({ ref: "main" }),
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!res.ok) {
-      console.error("scan dispatch failed", res.status);
-      return { ok: false, error: "The scan could not be started. Try again." };
-    }
-    return { ok: true };
-  } catch (error) {
-    console.error("scan dispatch error", error);
-    return { ok: false, error: "The scan could not be started. Try again." };
-  }
-}
 
 app.post("/api/scan", async (c) => {
-  const result = await dispatchWorkflow("scout.yml");
-  return result.ok ? c.json({ ok: true }) : c.json({ error: result.error }, 502);
+  const id = c.get("claims").sub;
+  const jobId = await withUser(id, async (db) => {
+    const result = await db.query<{ job: string | null }>("select queue.request_scan() as job");
+    return result.rows[0]?.job ?? null;
+  });
+  if (!jobId) return c.json({ error: "Scanning is paused. Turn it back on first." }, 409);
+  return c.json({ ok: true, jobId });
 });
 
 app.get("/api/apply-tasks/:taskId/screenshot", async (c) => {

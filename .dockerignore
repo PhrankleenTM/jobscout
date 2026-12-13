@@ -1,0 +1,11 @@
+node_modules
+dist
+out
+.git
+.env
+.env.*
+.neon
+.vercel
+cv_sample
+samples
+*.log

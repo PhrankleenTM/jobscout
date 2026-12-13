@@ -16,6 +16,7 @@ interface RemotiveJob {
 }
 
 export const remotive: Source = {
+  id: "remotive",
   name: "Remotive",
   async fetchJobs() {
     const res = await fetch(API, {

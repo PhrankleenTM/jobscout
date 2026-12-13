@@ -1,15 +1,16 @@
 // Collects jobs from every source, removes duplicates, applies the hard rules,
 // stores them in Neon, then has the AI extract details and score the survivors.
+// It runs for one user at a time so the worker can serve many accounts.
 import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
 import { Pool, type PoolClient } from "pg";
 import { gemini, geminiConfigured } from "./ai/gemini";
 import type { FeedbackExample, ScoreJob } from "./ai/types";
-import { sendTelegram, telegramConfigured } from "../functions/api/lib/telegram";
 import { classifyApplyLink } from "../functions/api/lib/apply-kind";
 import { checkJob, roleMatches } from "../src/rules";
 import type { Preferences } from "../src/types";
-import { hotNigerianJobs } from "./sources/hotnigerianjobs";
-import { indeedAlerts } from "./sources/indeed";
+import { notifyUser } from "./notify";
+import { hotNigerianJobs } from "./sources/hotnigerianjobs";import { indeedAlerts } from "./sources/indeed";
 import { jobbermanAlerts } from "./sources/jobberman";
 import { myJobMag } from "./sources/myjobmag";
 import { remotive } from "./sources/remotive";
@@ -94,11 +95,9 @@ function summarise(jobs: SourceJob[]): string {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function main() {
+export async function runScanForUser(userId: string): Promise<void> {
   const connectionString = process.env.SCOUT_DATABASE_URL ?? process.env.APP_DATABASE_URL ?? process.env.DATABASE_URL;
-  const userId = process.env.SCOUT_USER_ID;
   if (!connectionString) throw new Error("Set SCOUT_DATABASE_URL (or APP_DATABASE_URL) to the API connection string.");
-  if (!userId) throw new Error("Set SCOUT_USER_ID to the auth user id.");
 
   const runId = `collect-${new Date().toISOString().replace(/[:.]/g, "-")}`;
   const failures: string[] = [];
@@ -141,13 +140,21 @@ async function main() {
       const telegramList = channels.rows.map((row) => row.username as string);
       const context = { telegramChannels: telegramList, roles: prefs.roles };
 
-      const chosen = SOURCES.filter((source) =>
-        source.name === "Telegram channels"
-          ? telegramList.length > 0
-          : prefs.sources?.length
-            ? prefs.sources.includes(source.name)
-            : true,
+      // The source catalog decides what is allowed. User choices narrow it.
+      const allowed = await db.query(
+        `select s.id
+         from user_sources us join source_catalog s on s.id = us.source_id
+         where us.user_id = $1 and us.enabled and s.enabled`,
+        [userId],
       );
+      const allowedIds = new Set(allowed.rows.map((row) => row.id as string));
+      const chosen = SOURCES.filter((source) => {
+        if (source.id === "telegram") return telegramList.length > 0 && allowedIds.has("telegram");
+        if (allowedIds.size === 0) {
+          return prefs.sources?.length ? prefs.sources.includes(source.name) : true;
+        }
+        return allowedIds.has(source.id);
+      });
       const settled = await Promise.allSettled(chosen.map((source) => source.fetchJobs(context)));
 
       const jobs: SourceJob[] = [];
@@ -295,9 +302,7 @@ async function main() {
 
     if (!geminiConfigured()) {
       await withUser((db) => log(db, "warn", "No Gemini key, so nothing was scored."));
-      if (telegramConfigured()) {
-        await sendTelegram(`Job Scout daily run\n${summary}\nNo AI key, so nothing was scored.`).catch((error) => console.warn("telegram summary failed", error));
-      }
+      await notifyUser(userId, withUser, `Job Scout daily run\n${summary}\nNo AI key, so nothing was scored.`);
       return;
     }
 
@@ -396,18 +401,23 @@ async function main() {
             tally,
           ),
     );
-    if (telegramConfigured()) {
+    {
       const lines = [
         "Job Scout daily run",
         summary,
         `Gemini: ${tally.shortlisted} shortlisted, ${tally.review} to review, ${tally.rejected} rejected, ${tally.failed} failed.`,
       ];
       if (failures.length) lines.push(`Problems:\n${failures.join("\n")}`);
-      await sendTelegram(lines.join("\n")).catch((error) => console.warn("telegram summary failed", error));
+      await notifyUser(userId, withUser, lines.join("\n"));
     }
   } finally {
     await pool.end();
   }
 }
 
-await main();
+// The CLI keeps working for one user. The daemon imports runScanForUser instead.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const userId = process.env.SCOUT_USER_ID;
+  if (!userId) throw new Error("Set SCOUT_USER_ID to the auth user id.");
+  await runScanForUser(userId);
+}

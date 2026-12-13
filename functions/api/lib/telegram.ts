@@ -29,6 +29,11 @@ async function call(method: string, body: Record<string, unknown>): Promise<unkn
 export async function sendTelegram(text: string, buttons: TelegramButton[][] = []): Promise<void> {
   const chatId = process.env.TELEGRAM_CHAT_ID;
   if (!chatId) throw new Error("Telegram chat id is not set.");
+  await sendTelegramTo(chatId, text, buttons);
+}
+
+/** Sends to one user's linked chat, not the environment's chat. */
+export async function sendTelegramTo(chatId: string, text: string, buttons: TelegramButton[][] = []): Promise<void> {
   await call("sendMessage", {
     chat_id: chatId,
     text,
