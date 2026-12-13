@@ -86,7 +86,8 @@ try {
       // Reaping and scheduling are cheap and safe to repeat.
       if (Date.now() - lastSchedule > 60 * 60_000) {
         await reap(pool);
-        await schedule();
+        // A one-off drain does not need to enqueue the day's work again.
+        if (process.env.WORKER_SCHEDULE !== "0") await schedule();
         lastSchedule = Date.now();
         console.log("Queue depth:", await queueDepth(pool));
       }
@@ -97,6 +98,11 @@ try {
       }
     } catch (error) {
       console.error("Worker loop error:", error instanceof Error ? error.message : error);
+      // A scheduled one-shot run should fail loudly and let the next run retry.
+      if (once) {
+        process.exitCode = 1;
+        break;
+      }
       await sleep(pollMs);
     }
   }
