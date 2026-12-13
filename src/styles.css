@@ -418,7 +418,8 @@ pre {
 .form-shot { width:100%; border-radius:8px; border:1px solid var(--line); margin-top:8px; background:#fff }
 
 /* Sent application */
-.sent-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.sent-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px }
+.app-status { margin-bottom:8px }
 .sent-pill {
   display:inline-flex; align-items:center; gap:5px; background:var(--good-soft); color:var(--good);
   border-radius:6px; padding:4px 10px; font-weight:700; font-size:12.5px; margin-bottom:6px;

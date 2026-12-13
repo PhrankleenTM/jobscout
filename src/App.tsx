@@ -258,6 +258,7 @@ function Scout() {
   const [scanning, setScanning] = useState(false);
   const [scanMessage, setScanMessage] = useState("");
   const [scanStatus, setScanStatus] = useState<ScanStatus | null>(null);
+  const [rejecting, setRejecting] = useState<string[]>([]);
   const [appFilter, setAppFilter] = useState<string>("all");
   const [jobFilter, setJobFilter] = useState<string>("all");
   const skipSave = useRef(true);
@@ -664,7 +665,7 @@ function Scout() {
     await api.deleteCv();
   };
 
-  const rateJob = async (job: FoundJob, verdict: "good" | "no", reasons: string[] = []) => {
+  const rateJob = async (job: FoundJob, verdict: "good" | "no", reasons: string[] = []): Promise<boolean> => {
     const before = jobs;
     setJobs((all) =>
       all.map((j) => (j.id === job.id ? { ...j, feedback_verdict: verdict, feedback_reasons: reasons } : j)),
@@ -675,9 +676,11 @@ function Scout() {
         setDismissed((all) => [{ ...job, feedback_verdict: "no", feedback_reasons: reasons }, ...all.filter((j) => j.id !== job.id)]);
         setJobs((all) => all.filter((j) => j.id !== job.id));
       }
+      return true;
     } catch {
       setJobs(before);
       setJobsError("Your feedback could not be saved. Try again.");
+      return false;
     }
   };
 
@@ -1117,21 +1120,29 @@ function Scout() {
                     {job.application_status !== "sent" && (
                       <>
                         <div className="two actions job-actions">
-                          <button type="button" className="yes" aria-pressed={job.feedback_verdict === "good"} onClick={() => rateJob(job, "good")}>Good match</button>
-                          <button type="button" className="no" aria-pressed={job.feedback_verdict === "no"} onClick={() => rateJob(job, "no", job.feedback_reasons ?? [])}>Not for me</button>
+                          <button type="button" className="yes" aria-pressed={job.feedback_verdict === "good"} onClick={() => { setRejecting((all) => all.filter((id) => id !== job.id)); void rateJob(job, "good"); }}>Good match</button>
+                          <button type="button" className="no" aria-pressed={rejecting.includes(job.id)} onClick={() => setRejecting((all) => (all.includes(job.id) ? all.filter((id) => id !== job.id) : [...all, job.id]))}>Not for me</button>
                         </div>
-                        {job.feedback_verdict === "no" && (
-                          <div className="chips">
-                            {REJECT_REASONS.map((reason) => {
-                              const on = (job.feedback_reasons ?? []).includes(reason);
-                              const next = on ? (job.feedback_reasons ?? []).filter((r) => r !== reason) : [...(job.feedback_reasons ?? []), reason];
-                              return (
-                                <button type="button" key={reason} className="chip" aria-pressed={on} onClick={() => rateJob(job, "no", next)}>
+                        {rejecting.includes(job.id) && (
+                          <>
+                            <p className="hint">Pick a reason. The job stays until you do.</p>
+                            <div className="chips">
+                              {REJECT_REASONS.map((reason) => (
+                                <button
+                                  type="button"
+                                  key={reason}
+                                  className="chip"
+                                  onClick={async () => {
+                                    if (await rateJob(job, "no", [reason])) {
+                                      setRejecting((all) => all.filter((id) => id !== job.id));
+                                    }
+                                  }}
+                                >
                                   {reason}
                                 </button>
-                              );
-                            })}
-                          </div>
+                              ))}
+                            </div>
+                          </>
                         )}
                       </>
                     )}
@@ -1560,7 +1571,7 @@ function Scout() {
                   <p className="hint">
                     {[app.company, app.email_to, app.sent_at ? new Date(app.sent_at).toLocaleDateString() : null].filter(Boolean).join(" · ")}
                   </p>
-                  <StatusBadge status={app.status} />
+                  <div className="app-status"><StatusBadge status={app.status} /></div>
                   {app.error && <p className="error">{app.error}</p>}
                   {["sent", "replied", "interview", "offer", "rejected"].includes(app.status) && (
                     <div className="chips">
