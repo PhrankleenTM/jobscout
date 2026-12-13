@@ -224,13 +224,10 @@ function Scout() {
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
   const [answerBusy, setAnswerBusy] = useState<string[]>([]);
   const [answerError, setAnswerError] = useState("");
-  const [taskBusy, setTaskBusy] = useState<string[]>([]);
   const [skipped, setSkipped] = useState<FoundJob[]>([]);
   const [dismissed, setDismissed] = useState<FoundJob[]>([]);
   const [scanning, setScanning] = useState(false);
   const [scanMessage, setScanMessage] = useState("");
-  const [preview, setPreview] = useState<{ taskId: string; url: string } | null>(null);
-  const [queueing, setQueueing] = useState<string[]>([]);
   const [appFilter, setAppFilter] = useState<string>("all");
   const [jobFilter, setJobFilter] = useState<string>("all");
   const skipSave = useRef(true);
@@ -743,61 +740,6 @@ function Scout() {
     }
   };
 
-  const queueForm = async (job: FoundJob) => {
-    if (queueing.includes(job.id)) return;
-    const kind = applyKind(job);
-    if (kind.key === "board") {
-      setJobsError(`Apply yourself${kind.site ? ` on ${kind.site}` : ""}. The agent will not automate that site.`);
-      return;
-    }
-    setQueueing((all) => [...all, job.id]);
-    try {
-      const { task } = await api.createApplyTask(job.id);
-      setTasks((all) => [task, ...all.filter((t) => t.id !== task.id)]);
-    } catch (e) {
-      setJobsError(e instanceof Error ? e.message : "The form could not be queued.");
-    } finally {
-      setQueueing((all) => all.filter((id) => id !== job.id));
-    }
-  };
-
-  const approveTask = async (task: ApplyTask) => {
-    setTaskBusy((all) => [...all, task.id]);
-    try {
-      await api.updateApplyTask(task.id, "approve");
-      setTasks((all) => all.map((t) => (t.id === task.id ? { ...t, status: "approved" } : t)));
-    } catch (e) {
-      setJobsError(e instanceof Error ? e.message : "That task could not be approved.");
-    } finally {
-      setTaskBusy((all) => all.filter((id) => id !== task.id));
-    }
-  };
-
-  const retryTask = async (task: ApplyTask) => {
-    setTaskBusy((all) => [...all, task.id]);
-    try {
-      await api.updateApplyTask(task.id, "retry");
-      setTasks((all) => all.map((t) => (t.id === task.id ? { ...t, status: "queued", report: null } : t)));
-    } catch (e) {
-      setJobsError(e instanceof Error ? e.message : "That task could not be retried.");
-    } finally {
-      setTaskBusy((all) => all.filter((id) => id !== task.id));
-    }
-  };
-
-  const showPreview = async (task: ApplyTask) => {
-    try {
-      const blob = await api.taskScreenshot(task.id);
-      const url = URL.createObjectURL(blob);
-      setPreview((old) => {
-        if (old) URL.revokeObjectURL(old.url);
-        return { taskId: task.id, url };
-      });
-    } catch (e) {
-      setJobsError(e instanceof Error ? e.message : "The filled form could not be loaded.");
-    }
-  };
-
   const applyKind = (job: FoundJob): ApplyKind =>
     classifyApplyLink({
       url: job.apply_url ?? job.source_url,
@@ -805,60 +747,16 @@ function Scout() {
       applyMethod: job.apply_method,
     });
 
-  const formTask = (job: FoundJob) => {
-    const url = job.apply_url ?? job.source_url;
+  /** Why this job cannot be automated, in plain words. */
+  const manualReason = (job: FoundJob): string => {
     const kind = applyKind(job);
     if (kind.key === "board") {
-      return (
-        <>
-          <p className="hint">{kind.label}</p>
-          <a className="button" href={url} target="_blank" rel="noreferrer">Open listing</a>
-        </>
-      );
+      return `${kind.site ?? "That job board"} does not allow automated applications. Open it and apply yourself.`;
     }
-    const task = tasks.find((t) => t.application_id === job.application_id);
-    if (!task) {
-      const busy = queueing.includes(job.id);
-      return (
-        <>
-          <p className="hint">{kind.label}</p>
-          <button type="button" onClick={() => queueForm(job)} disabled={busy}>
-            {busy ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Adding to queue...</span> : "Fill form for me"}
-          </button>
-        </>
-      );
+    if (kind.key === "ats" || kind.key === "form") {
+      return `${kind.site ?? "This employer"} uses an application form. Fill it in yourself, then mark it applied.`;
     }
-    if (task.status === "queued") return <p className="hint">Queued. The form worker will open it shortly.</p>;
-    if (task.status === "running") return <p className="hint">Filling your form, one moment...</p>;
-    if (task.status === "filled") {
-      const skipped = task.report?.skipped ?? [];
-      return (
-        <>
-          <p className="hint">Form filled. Look at the filled form, then approve to submit.</p>
-          {skipped.length > 0 && (
-            <p className="hint">
-              Check these fields before you approve: {skipped.map((field) => field.field).slice(0, 4).join("; ")}
-              {skipped.length > 4 ? " and more." : "."}
-            </p>
-          )}
-          <button type="button" onClick={() => showPreview(task)}>Show filled form</button>
-          {preview?.taskId === task.id && <img className="form-shot" src={preview.url} alt="Filled application form" />}
-          <button type="button" className="primary" onClick={() => approveTask(task)} disabled={taskBusy.includes(task.id)}>
-            {taskBusy.includes(task.id) ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Submitting...</span> : "Approve and submit"}
-          </button>
-        </>
-      );
-    }
-    if (task.status === "approved" || task.status === "submitting") return <p className="hint">Submitting after your approval...</p>;
-    if (task.status === "submitted") return <p className="ok">Submitted by the agent.</p>;
-    return (
-      <>
-        <p className="error">{task.report?.reason ?? "The form could not be filled."}</p>
-        <button type="button" onClick={() => retryTask(task)} disabled={taskBusy.includes(task.id)}>
-          {taskBusy.includes(task.id) ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Trying again...</span> : "Try again"}
-        </button>
-      </>
-    );
+    return "No application email was found, so this one has to be applied to by hand.";
   };
 
   const scanNow = async () => {
@@ -1094,14 +992,26 @@ function Scout() {
                       </>
                     )}
                     {job.application_status !== "sent" && (
-                      <div className="two actions job-actions">
-                        <button type="button" onClick={() => prepareJob(job)} disabled={preparing.includes(job.id)}>
-                          {preparing.includes(job.id) ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Preparing...</span> : job.application_id ? "Prepare again" : "Prepare application"}
-                        </button>
-                        {job.cv_file_id && (
-                          <button type="button" onClick={() => openCv(job.cv_file_id as string)}>Download CV</button>
-                        )}
-                      </div>
+                      job.apply_email ? (
+                        <div className="two actions job-actions">
+                          <button type="button" onClick={() => prepareJob(job)} disabled={preparing.includes(job.id)}>
+                            {preparing.includes(job.id) ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Preparing...</span> : job.application_id ? "Prepare again" : "Prepare application"}
+                          </button>
+                          {job.cv_file_id && (
+                            <button type="button" onClick={() => openCv(job.cv_file_id as string)}>Download CV</button>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <p className="hint">{manualReason(job)}</p>
+                          <div className="two actions job-actions">
+                            <a className="button" href={job.apply_url ?? job.source_url} target="_blank" rel="noreferrer">Apply manually</a>
+                            {job.application_id && (
+                              <button type="button" onClick={() => markApplied(job)}>Mark as applied</button>
+                            )}
+                          </div>
+                        </>
+                      )
                     )}
                     {job.application_id && (
                       <div className="prepared">
@@ -1144,16 +1054,6 @@ function Scout() {
                               </button>
                             </>
                           )}
-                          {job.application_status === "approved" && !job.apply_email && (
-                            <>
-                              <a className="button" href={job.apply_url ?? job.source_url} target="_blank" rel="noreferrer">Open application page</a>
-                              <button type="button" onClick={() => markApplied(job)}>Mark as applied</button>
-                            </>
-                          )}
-                          {job.application_status === "approved" && !job.apply_email && (
-                            <p className="hint">No email in this listing. Apply on the site, then mark it applied.</p>
-                          )}
-                          {job.application_status === "approved" && !job.apply_email && formTask(job)}
                           {job.application_status && !["draft", "approved"].includes(job.application_status) && (
                             <StatusBadge status={job.application_status} />
                           )}

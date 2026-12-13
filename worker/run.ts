@@ -216,7 +216,7 @@ export async function runScanForUser(userId: string): Promise<void> {
              deadline = coalesce(excluded.deadline, jobs.deadline),
              apply_email = coalesce(excluded.apply_email, jobs.apply_email),
              apply_url = excluded.apply_url,
-             apply_method = excluded.apply_method,
+             apply_method = case when coalesce(excluded.apply_email, jobs.apply_email) is not null then 'email' else excluded.apply_method end,
              updated_at = now()`,
           [
             userId,

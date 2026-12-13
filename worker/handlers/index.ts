@@ -4,8 +4,7 @@ import type { Pool } from "pg";
 import type { JobKind, WorkerJob } from "../../shared/queue";
 import { runScanForUser } from "../run";
 import { runAutoSendForUser } from "../auto-send";
-import { runApplyForUser } from "../process-apply";
-import { checkApplicationsLeft, checkLimit, recordUsage } from "../entitlements";
+import { checkLimit, recordUsage } from "../entitlements";
 
 export interface HandlerContext {
   job: WorkerJob;
@@ -30,13 +29,6 @@ const handlers: Partial<Record<JobKind, Handler>> = {
     must(await checkLimit(pool, job.userId, "email_send"));
     const result = await runAutoSendForUser(job.userId);
     if (result.sent > 0) await recordUsage(pool, job.userId, "email_send", result.sent);
-  },
-  async apply({ job, pool }) {
-    must(await checkLimit(pool, job.userId, "browser_apply", 5));
-    must(await checkApplicationsLeft(pool, job.userId));
-    await runApplyForUser(job.userId);
-    // A form run is billed as five browser minutes until real timing is recorded.
-    await recordUsage(pool, job.userId, "browser_apply", 5);
   },
 };
 

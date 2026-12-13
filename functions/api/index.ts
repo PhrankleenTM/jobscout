@@ -4,7 +4,6 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { attachDatabasePool } from "@neon/functions";
-import { classifyApplyLink } from "./lib/apply-kind";
 import { answerKey } from "./lib/answers";
 import { paystackEventId, verifyPaystackSignature, type PaystackEvent } from "./lib/paystack";
 import { cvFileName, renderCv } from "./lib/pdf";
@@ -1282,70 +1281,13 @@ app.get("/api/apply-tasks", async (c) => {
 });
 
 app.post("/api/apply-tasks", async (c) => {
-  const id = c.get("claims").sub;
-  const body = await c.req.json<{ jobId?: string }>().catch(() => null);
-  if (!body?.jobId) return c.json({ error: "Expected a jobId" }, 400);
-
-  const loaded = await withUser(id, async (db) => {
-    const row = await db.query(
-      `select j.id, j.source, j.source_url, j.apply_url, a.id as application_id, a.status
-       from jobs j join applications a on a.job_id = j.id and a.user_id = j.user_id
-       where j.id = $1 and j.user_id = $2`,
-      [body.jobId, id],
-    );
-    return row.rows[0] ?? null;
-  });
-  if (!loaded) return c.json({ error: "Prepare the application first." }, 404);
-  if (loaded.status !== "approved") return c.json({ error: "Approve the application first." }, 400);
-
-  const url = loaded.apply_url ?? loaded.source_url ?? "";
-  const kind = classifyApplyLink({ url, source: loaded.source });
-  if (kind.key === "board") {
-    return c.json(
-      {
-        error: `${kind.site ?? "That site"} does not allow automated applications. Open the listing, apply yourself, then mark it applied.`,
-      },
-      400,
-    );
-  }
-
-  const task = await withUser(id, async (db) => {
-    const existing = await db.query(
-      "select id, status from apply_tasks where user_id = $1 and application_id = $2 and status in ('queued','running','filled','approved','submitting') order by created_at desc limit 1",
-      [id, loaded.application_id],
-    );
-    if (existing.rows[0]) return existing.rows[0];
-    const inserted = await db.query(
-      "insert into apply_tasks (user_id, job_id, application_id) values ($1, $2, $3) returning id, status, created_at",
-      [id, loaded.id, loaded.application_id],
-    );
-    return inserted.rows[0];
-  });
-  if (task.status === "queued") await withUser(id, (db) => db.query("select queue.request_work('apply')"));
-  return c.json({ task });
+  // Form filling is off. Only applications that go by email run automatically.
+  return c.json({ error: "Form filling is off. Use Apply manually on the job." }, 400);
 });
 
 app.patch("/api/apply-tasks/:taskId", async (c) => {
-  const id = c.get("claims").sub;
-  const body = await c.req.json<{ action?: string }>().catch(() => null);
-  if (body?.action !== "approve" && body?.action !== "retry") return c.json({ error: "Expected action approve or retry" }, 400);
-
-  const row = await withUser(id, async (db) => {
-    const updated =
-      body.action === "approve"
-        ? await db.query(
-            "update apply_tasks set status = 'approved', updated_at = now() where id = $1 and user_id = $2 and status = 'filled' returning id, status",
-            [c.req.param("taskId"), id],
-          )
-        : await db.query(
-            "update apply_tasks set status = 'queued', report = null, updated_at = now() where id = $1 and user_id = $2 and status in ('blocked','failed') returning id, status",
-            [c.req.param("taskId"), id],
-          );
-    return updated.rows[0] ?? null;
-  });
-  if (!row) return c.json({ error: "That task cannot do that right now." }, 400);
-  await withUser(id, (db) => db.query("select queue.request_work('apply')"));
-  return c.json({ task: row });
+  // Form filling is off. Only applications that go by email run automatically.
+  return c.json({ error: "Form filling is off. Use Apply manually on the job." }, 400);
 });
 
 

@@ -389,7 +389,7 @@ pre {
 .sent-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
 .sent-pill {
   display:inline-flex; align-items:center; gap:5px; background:var(--good-soft); color:var(--good);
-  border-radius:6px; padding:4px 10px; font-weight:700; font-size:12.5px;
+  border-radius:6px; padding:4px 10px; font-weight:700; font-size:12.5px; margin-bottom:6px;
 }
 .sent-pill::before { content:"\2713"; font-weight:700 }
 .sent-row button {
