@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { Pool, type PoolClient } from "pg";
 import { gemini, geminiConfigured } from "./ai/gemini";
+import { AiDailyLimitError, budgetWarning, releaseAiCall, reserveAiCall } from "../functions/api/lib/ai-budget";
 import type { FeedbackExample, ScoreJob } from "./ai/types";
 import { classifyApplyLink } from "../functions/api/lib/apply-kind";
 import { checkJob, roleMatches } from "../src/rules";
@@ -329,10 +330,28 @@ export async function runScanForUser(userId: string): Promise<void> {
     });
 
     const tally = { shortlisted: 0, review: 0, rejected: 0, failed: 0 };
+    let aiUsed = 0;
+    let aiCap = 0;
     let first = true;
     for (const row of candidates) {
       if (!first) await sleep(Number(process.env.AI_DELAY_MS ?? 6500));
       first = false;
+
+      // Reserve one call before spending it, so every worker shares the budget.
+      const reservation = await reserveAiCall(pool, userId, "ai_score").catch(() => null);
+      if (!reservation) {
+        await withUser((db) => log(db, "warn", "The AI budget could not be checked, so scoring stopped."));
+        break;
+      }
+      aiUsed = reservation.usedToday;
+      aiCap = reservation.dailyCap;
+      if (!reservation.allowed) {
+        await withUser((db) => log(db, "warn", reservation.reason ?? "The AI budget is used up."));
+        break;
+      }
+      const warning = budgetWarning(reservation.usedToday, reservation.dailyCap);
+      if (warning) await withUser((db) => log(db, "warn", warning));
+
       try {
         const verdict = await gemini.judge({ job: row, prefs, feedback });
 
@@ -386,7 +405,12 @@ export async function runScanForUser(userId: string): Promise<void> {
         );
         tally[status]++;
       } catch (error) {
+        await releaseAiCall(pool, reservation.reservationId);
         tally.failed++;
+        if (error instanceof AiDailyLimitError) {
+          await withUser((db) => log(db, "warn", error.message));
+          break;
+        }
         console.warn(`[warn] scoring ${row.title} failed: ${String(error)}`);
       }
     }
@@ -407,6 +431,7 @@ export async function runScanForUser(userId: string): Promise<void> {
         summary,
         `Gemini: ${tally.shortlisted} shortlisted, ${tally.review} to review, ${tally.rejected} rejected, ${tally.failed} failed.`,
       ];
+      if (aiCap > 0) lines.push(`AI budget today: ${aiUsed} of ${aiCap} calls.`);
       if (failures.length) lines.push(`Problems:\n${failures.join("\n")}`);
       await notifyUser(userId, withUser, lines.join("\n"));
     }

@@ -1,5 +1,6 @@
 // Gemini implementation of the AI provider, using the REST API directly.
 import { buildPrompt, SYSTEM } from "./prompt";
+import { AiDailyLimitError, classifyGeminiLimit } from "../../functions/api/lib/ai-budget";
 import type { AiProvider, AiVerdict, ScoreInput } from "./types";
 
 const API = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -29,9 +30,15 @@ async function generate(prompt: string): Promise<string> {
       signal: AbortSignal.timeout(60_000),
     });
     if (res.status === 429 || res.status >= 500) {
+      const detail = await res.text().catch(() => "");
       lastError = `Gemini returned ${res.status}`;
+      // A spent daily quota will not recover by retrying. Stop the run.
+      if (res.status === 429 && classifyGeminiLimit(429, detail) === "day") {
+        throw new AiDailyLimitError("The AI has used its calls for today. It will resume after midnight UTC.");
+      }
       const retry = Number(res.headers.get("retry-after"));
-      await sleep(Number.isFinite(retry) && retry > 0 ? retry * 1000 : 8000 * (attempt + 1));
+      const wait = Number.isFinite(retry) && retry > 0 ? retry * 1000 : 8000 * (attempt + 1);
+      await sleep(wait + Math.floor(Math.random() * 1000));
       continue;
     }
     if (!res.ok) {

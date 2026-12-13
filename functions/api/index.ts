@@ -10,6 +10,7 @@ import { cvFileName, renderCv } from "./lib/pdf";
 import { sendApplicationEmail } from "./lib/email";
 import { answerCallback, editTelegram, sendTelegramTo } from "./lib/telegram";
 import { generateApplication, verifyTruth, type JobInput } from "./lib/tailor";
+import { releaseAiCall, reserveAiCall } from "./lib/ai-budget";
 
 const ORIGINS = (process.env.APP_ORIGINS ?? "")
   .split(",")
@@ -809,11 +810,23 @@ app.post("/api/applications/prepare", async (c) => {
   let draft;
   let truth;
   let pdf: Buffer;
+  const first = await reserveAiCall(pool, id, "ai_tailor");
+  if (!first.allowed) return c.json({ error: first.reason ?? "The AI is busy right now." }, 429);
   try {
     draft = await generateApplication(input, loaded.prefs);
+  } catch (error) {
+    await releaseAiCall(pool, first.reservationId);
+    console.error("prepare failed", error);
+    return c.json({ error: "The AI could not prepare this application. Try again in a minute." }, 502);
+  }
+
+  const second = await reserveAiCall(pool, id, "ai_tailor");
+  if (!second.allowed) return c.json({ error: second.reason ?? "The AI is busy right now." }, 429);
+  try {
     truth = await verifyTruth(draft, input, loaded.prefs);
     pdf = await renderCv(draft, loaded.prefs);
   } catch (error) {
+    await releaseAiCall(pool, second.reservationId);
     console.error("prepare failed", error);
     return c.json({ error: "The AI could not prepare this application. Try again in a minute." }, 502);
   }
