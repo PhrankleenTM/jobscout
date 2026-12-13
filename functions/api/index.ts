@@ -918,6 +918,11 @@ app.post("/api/applications/prepare", async (c) => {
   if (!second.allowed) return c.json({ error: second.reason ?? "The AI is busy right now." }, 429);
   try {
     truth = await verifyTruth(draft, input, loaded.prefs);
+    // A manual application needs no email, only the CV and cover letter.
+    if (!input.applyEmail) {
+      draft.emailSubject = "";
+      draft.emailBody = "";
+    }
     pdf = await renderCv(draft, loaded.prefs);
   } catch (error) {
     await releaseAiCall(pool, second.reservationId);

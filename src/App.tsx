@@ -1160,7 +1160,13 @@ function Scout() {
                         <>
                           <p className="hint">{manualReason(job)}</p>
                           <div className="two actions job-actions">
+                            <button type="button" onClick={() => prepareJob(job)} disabled={preparing.includes(job.id)}>
+                              {preparing.includes(job.id) ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Preparing...</span> : job.application_id ? "Prepare again" : "Prepare CV and letter"}
+                            </button>
                             <a className="button" href={job.apply_url ?? job.source_url} target="_blank" rel="noreferrer">Apply manually</a>
+                            {job.cv_file_id && (
+                              <button type="button" onClick={() => openCv(job.cv_file_id as string)}>Download CV</button>
+                            )}
                             {job.application_id && (
                               <button type="button" onClick={() => markApplied(job)}>Mark as applied</button>
                             )}
@@ -1195,7 +1201,7 @@ function Scout() {
                           </details>
                         )}
                         <div className="two actions job-actions">
-                          {job.application_status === "draft" && (
+                          {job.application_status === "draft" && job.apply_email && (
                             <>
                               <button type="button" className="yes" onClick={() => setAppStatus(job.application_id as string, "approved")}>Approve</button>
                               <button type="button" className="no" onClick={() => setAppStatus(job.application_id as string, "skipped")}>Skip</button>
