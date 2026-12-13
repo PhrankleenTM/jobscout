@@ -535,7 +535,7 @@ export const api = {
     return await res.blob();
   },
 
-  scanNow: () => request<{ ok: true; jobId: string }>("/api/scan", { method: "POST" }),
+  scanNow: () => request<{ ok: true; jobId: string; started: boolean }>("/api/scan", { method: "POST" }),
 
   scanStatus: () => request<{ status: ScanStatus }>("/api/scan/status"),
 };

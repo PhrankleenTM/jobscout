@@ -1481,6 +1481,30 @@ app.patch("/api/apply-tasks/:taskId", async (c) => {
 });
 
 
+async function dispatchWorker(): Promise<boolean> {
+  const token = process.env.GITHUB_DISPATCH_TOKEN;
+  if (!token || process.env.WORKER_DISPATCH !== "1") return false;
+  const repo = process.env.GITHUB_REPO ?? "PhrankleenTM/jobscout";
+  try {
+    const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/worker.yml/dispatches`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+        "content-type": "application/json",
+        "user-agent": "job-scout",
+      },
+      body: JSON.stringify({ ref: "main" }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    return res.ok;
+  } catch (error) {
+    console.error("worker dispatch failed", error);
+    return false;
+  }
+}
+
 app.post("/api/scan", async (c) => {
   const id = c.get("claims").sub;
   const jobId = await withUser(id, async (db) => {
@@ -1488,7 +1512,9 @@ app.post("/api/scan", async (c) => {
     return result.rows[0]?.job ?? null;
   });
   if (!jobId) return c.json({ error: "Scanning is paused. Turn it back on first." }, 409);
-  return c.json({ ok: true, jobId });
+  // A queued job is useless until a worker runs. Start one now when allowed.
+  const started = await dispatchWorker();
+  return c.json({ ok: true, jobId, started });
 });
 
 app.get("/api/scan/status", async (c) => {

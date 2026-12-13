@@ -856,8 +856,14 @@ function Scout() {
     setScanning(true);
     setScanMessage("");
     try {
-      await api.scanNow();
-      setScanMessage("Scan started. New jobs will appear here in a few minutes.");
+      const result = await api.scanNow();
+      setScanMessage(
+        result.started
+          ? "Scan started. New jobs will appear here in a few minutes."
+          : "Scan queued. It will run when the worker starts.",
+      );
+      const found = await api.scanStatus();
+      setScanStatus(found.status);
     } catch (e) {
       setScanMessage(e instanceof Error ? e.message : "The scan could not be started.");
     } finally {

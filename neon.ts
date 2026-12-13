@@ -20,6 +20,7 @@ export default defineConfig({
         TELEGRAM_CHAT_ID: { value: process.env.TELEGRAM_CHAT_ID, required: true },
         TELEGRAM_WEBHOOK_SECRET: { value: process.env.TELEGRAM_WEBHOOK_SECRET, required: true },
         GITHUB_DISPATCH_TOKEN: { value: process.env.GITHUB_DISPATCH_TOKEN, required: true },
+        WORKER_DISPATCH: { value: process.env.WORKER_DISPATCH ?? "0", required: false },
         APP_ENCRYPTION_KEY: { value: process.env.APP_ENCRYPTION_KEY, required: true },
         APP_ORIGINS: {
           value: process.env.APP_ORIGINS ?? "http://localhost:5173,http://localhost:5199",
