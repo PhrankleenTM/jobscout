@@ -1399,6 +1399,12 @@ app.post("/api/scan", async (c) => {
   return c.json({ ok: true, jobId });
 });
 
+app.get("/api/scan/status", async (c) => {
+  const id = c.get("claims").sub;
+  const row = await withUser(id, (db) => db.query("select queue.scan_status($1) as status", [id]));
+  return c.json({ status: row.rows[0]?.status ?? null });
+});
+
 app.get("/api/apply-tasks/:taskId/screenshot", async (c) => {
   const id = c.get("claims").sub;
   const row = await withUser(id, (db) =>

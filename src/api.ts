@@ -148,6 +148,13 @@ export interface ApplyTask {
   source_url?: string;
 }
 
+export interface ScanStatus {
+  job: { status: string; created_at: string; updated_at: string; error: string | null } | null;
+  found: number;
+  open: number;
+  paused: boolean;
+}
+
 export interface Channel {
   id: string;
   username: string;
@@ -173,8 +180,7 @@ export interface Integration {
   updated_at: string;
 }
 
-export interface EmailSender {
-  provider: "smtp" | "email";
+export interface EmailSender {  provider: "smtp" | "email";
   status: string;
   external_id: string | null;
   metadata: { host?: string; port?: number; secure?: boolean; fromEmail?: string; fromName?: string };
@@ -457,5 +463,7 @@ export const api = {
     return await res.blob();
   },
 
-  scanNow: () => request<{ ok: true }>("/api/scan", { method: "POST" }),
+  scanNow: () => request<{ ok: true; jobId: string }>("/api/scan", { method: "POST" }),
+
+  scanStatus: () => request<{ status: ScanStatus }>("/api/scan/status"),
 };

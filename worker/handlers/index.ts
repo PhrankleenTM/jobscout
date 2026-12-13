@@ -5,6 +5,7 @@ import type { JobKind, WorkerJob } from "../../shared/queue";
 import { runScanForUser } from "../run";
 import { runAutoSendForUser } from "../auto-send";
 import { checkLimit, recordUsage } from "../entitlements";
+import { finishWithNote } from "../queue";
 
 export interface HandlerContext {
   job: WorkerJob;
@@ -15,18 +16,23 @@ export interface HandlerContext {
 
 export type Handler = (context: HandlerContext) => Promise<void>;
 
-function must(check: { allowed: boolean; reason?: string }): void {
-  if (!check.allowed) throw new Error(check.reason ?? "The plan limit is reached.");
-}
-
 const handlers: Partial<Record<JobKind, Handler>> = {
   async scan({ job, pool }) {
-    must(await checkLimit(pool, job.userId, "scan"));
+    const check = await checkLimit(pool, job.userId, "scan");
+    // A plan limit will not clear by retrying, so the job ends here with a note.
+    if (!check.allowed) {
+      await finishWithNote(pool, job.id, job.lockedBy ?? "worker", check.reason ?? "Scan limit reached");
+      return;
+    }
     await runScanForUser(job.userId);
     await recordUsage(pool, job.userId, "scan");
   },
   async send({ job, pool }) {
-    must(await checkLimit(pool, job.userId, "email_send"));
+    const check = await checkLimit(pool, job.userId, "email_send");
+    if (!check.allowed) {
+      await finishWithNote(pool, job.id, job.lockedBy ?? "worker", check.reason ?? "Email limit reached");
+      return;
+    }
     const result = await runAutoSendForUser(job.userId);
     if (result.sent > 0) await recordUsage(pool, job.userId, "email_send", result.sent);
   },

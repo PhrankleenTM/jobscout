@@ -124,6 +124,16 @@ export async function complete(pool: Pool, jobId: string, workerId: string): Pro
   );
 }
 
+/** Finishes a job that cannot run, such as a plan limit, without retrying it. */
+export async function finishWithNote(pool: Pool, jobId: string, workerId: string, note: string): Promise<void> {
+  await pool.query(
+    `update queue.worker_jobs
+     set status = 'done', last_error = $3, locked_by = null, locked_until = null, updated_at = now()
+     where id = $1 and locked_by = $2 and status = 'running'`,
+    [jobId, workerId, note.slice(0, 2000)],
+  );
+}
+
 /** Retries with backoff, or moves the job to dead after the last attempt. */
 export async function fail(pool: Pool, job: WorkerJob, workerId: string, error: string): Promise<void> {
   const dead = job.attempts >= job.maxAttempts;

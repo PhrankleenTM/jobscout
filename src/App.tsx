@@ -4,7 +4,7 @@ import CvUpload from "./CvUpload";
 import Onboarding from "./Onboarding";
 import Admin from "./Admin";
 import Loader from "./Loader";
-import { api, EMPTY_PREFS, type ApplicationSummary, type ApplyTask, type Billing, type Channel, type EmailSender, type FoundJob, type Integration, type OnboardingState, type Question, type Settings, type SourceInfo } from "./api";
+import { api, EMPTY_PREFS, type ApplicationSummary, type ApplyTask, type Billing, type Channel, type EmailSender, type FoundJob, type Integration, type OnboardingState, type Question, type ScanStatus, type Settings, type SourceInfo } from "./api";
 import { classifyApplyLink, type ApplyKind } from "../functions/api/lib/apply-kind";
 import { authClient } from "./auth";
 import { checkJob, lagosDate, MAX_AGE_DAYS } from "./rules";
@@ -102,6 +102,20 @@ function aiReasons(text: string | null): string[] {
   } catch {
     return [text];
   }
+}
+
+/** One plain line about the last scan, so an empty list is never a mystery. */
+function scanSummary(status: ScanStatus): string {
+  if (status.paused) return "Scanning is paused.";
+  const job = status.job;
+  if (!job) return "No scan has run yet.";
+  if (job.status === "queued") return "A scan is waiting for the worker.";
+  if (job.status === "running") return "A scan is running now.";
+  if (job.status === "done" && job.error) return `Last scan stopped: ${job.error}`;
+  if (job.status === "done") {
+    return `Last scan finished at ${new Date(job.updated_at).toLocaleTimeString()} and found ${status.found} in the last day.`;
+  }
+  return `Last scan: ${job.status}${job.error ? ` (${job.error})` : ""}.`;
 }
 
 // Made-up listings, only to show how your settings filter jobs.
@@ -233,6 +247,7 @@ function Scout() {
   const [dismissed, setDismissed] = useState<FoundJob[]>([]);
   const [scanning, setScanning] = useState(false);
   const [scanMessage, setScanMessage] = useState("");
+  const [scanStatus, setScanStatus] = useState<ScanStatus | null>(null);
   const [appFilter, setAppFilter] = useState<string>("all");
   const [jobFilter, setJobFilter] = useState<string>("all");
   const skipSave = useRef(true);
@@ -579,17 +594,19 @@ function Scout() {
       if (busy || document.visibilityState !== "visible") return;
       busy = true;
       try {
-        const [foundJobs, foundApps, foundTasks, foundQuestions] = await Promise.all([
+        const [foundJobs, foundApps, foundTasks, foundQuestions, foundScan] = await Promise.all([
           api.jobs(),
           api.applications(),
           api.applyTasks(),
           // Older API builds do not have the questions route. Keep the rest fresh.
           api.questions().catch(() => null),
+          api.scanStatus().catch(() => null),
         ]);
         setJobs(foundJobs.jobs);
         setApps(foundApps.applications);
         setTasks(foundTasks.tasks);
         if (foundQuestions) setQuestions(foundQuestions.questions);
+        if (foundScan) setScanStatus(foundScan.status);
       } catch {
         // A background refresh never replaces what is already on screen with an error.
       } finally {
@@ -1007,7 +1024,10 @@ function Scout() {
                 <span className="badge"><Icon name="Search" /></span>
                 <div>
                   <h2>Found for you</h2>
-                  <p className="hint">{jobs.length ? `${jobs.length} fresh listings from your sources.` : "Nothing yet. The scout runs once a day."}</p>
+                  <p className="hint">
+                    {jobs.length ? `${jobs.length} fresh listings from your sources.` : "No jobs on screen yet."}{" "}
+                    {scanStatus ? scanSummary(scanStatus) : ""}
+                  </p>
                 </div>
                 <button className="link scan-now" type="button" onClick={scanNow} disabled={scanning}>
                   {scanning ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Starting...</span> : "Scan now"}
