@@ -80,6 +80,24 @@ export interface AdminUser {
   paused: boolean;
   onboarding_state: string;
   created_at: string;
+  scope: string | null;
+}
+
+export interface AdminPlan {
+  id: string;
+  name: string;
+  price_naira: number;
+  limits: Record<string, number | boolean>;
+}
+
+export interface AdminSource {
+  id: string;
+  name: string;
+  kind: string;
+  enabled: boolean;
+  countries: string[];
+  notes: string;
+  terms_reviewed_at: string | null;
 }
 
 export interface AuditEntry {
@@ -305,6 +323,38 @@ export const api = {
   adminOverview: () => request<AdminOverview>("/api/admin/overview"),
 
   adminMetrics: () => request<{ metrics: FounderMetrics }>("/api/admin/metrics"),
+
+  adminPlans: () => request<{ plans: AdminPlan[] }>("/api/admin/plans"),
+
+  adminSavePlan: (planId: string, input: { priceNaira?: number; limits?: Record<string, number | boolean> }) =>
+    request<{ ok: true }>(`/api/admin/plans/${planId}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    }),
+
+  adminSources: () => request<{ sources: AdminSource[] }>("/api/admin/sources"),
+
+  adminSetSource: (sourceId: string, enabled: boolean) =>
+    request<{ ok: true }>(`/api/admin/sources/${sourceId}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    }),
+
+  adminSetUserPlan: (userId: string, planId: string) =>
+    request<{ ok: true }>(`/api/admin/users/${userId}/plan`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ planId }),
+    }),
+
+  adminSetUserScope: (userId: string, scope: "full" | "admin_only") =>
+    request<{ ok: true }>(`/api/admin/users/${userId}/scope`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ scope }),
+    }),
 
   adminUsers: (query: string) => request<{ users: AdminUser[] }>(`/api/admin/users?q=${encodeURIComponent(query)}`),
 

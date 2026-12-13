@@ -441,6 +441,87 @@ app.get("/api/admin/metrics", async (c) => {
   return c.json({ metrics: row.rows[0]?.metrics ?? {} });
 });
 
+const LIMIT_KEYS = ["scansPerDay", "applicationsPerMonth", "aiCallsPerHour", "browserMinutesPerDay", "emailsPerDay"] as const;
+
+function cleanLimits(value: unknown): Record<string, number | boolean> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const input = value as Record<string, unknown>;
+  const out: Record<string, number | boolean> = {};
+  for (const key of LIMIT_KEYS) {
+    if (input[key] === undefined) continue;
+    const n = Number(input[key]);
+    if (!Number.isInteger(n) || n < 0 || n > 1_000_000) return null;
+    out[key] = n;
+  }
+  if (input.autoSubmit !== undefined) {
+    if (typeof input.autoSubmit !== "boolean") return null;
+    out.autoSubmit = input.autoSubmit;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+app.get("/api/admin/plans", async (c) => {
+  const id = c.get("claims").sub;
+  if (!(await isAdmin(id))) return c.json({ error: "Admins only." }, 403);
+  const rows = await withUser(id, (db) => db.query("select id, name, price_naira, limits from plans order by price_naira"));
+  return c.json({ plans: rows.rows });
+});
+
+app.post("/api/admin/plans/:planId", async (c) => {
+  const id = c.get("claims").sub;
+  if (!(await isAdmin(id))) return c.json({ error: "Admins only." }, 403);
+  const body = await c.req.json<{ priceNaira?: number; limits?: unknown }>().catch(() => null);
+  if (!body) return c.json({ error: "Expected price or limits." }, 400);
+  const price = body.priceNaira === undefined ? null : Number(body.priceNaira);
+  if (price !== null && (!Number.isInteger(price) || price < 0)) return c.json({ error: "The price must be a whole number of naira." }, 400);
+  const limits = body.limits === undefined ? null : cleanLimits(body.limits);
+  if (body.limits !== undefined && !limits) return c.json({ error: "Those limits are not valid." }, 400);
+  const row = await withUser(id, (db) =>
+    db.query<{ ok: boolean }>("select admin_update_plan($1, $2, $3::jsonb) as ok", [c.req.param("planId"), price, limits ? JSON.stringify(limits) : null]),
+  );
+  if (!row.rows[0]?.ok) return c.json({ error: "That plan was not found." }, 404);
+  return c.json({ ok: true });
+});
+
+app.get("/api/admin/sources", async (c) => {
+  const id = c.get("claims").sub;
+  if (!(await isAdmin(id))) return c.json({ error: "Admins only." }, 403);
+  const rows = await withUser(id, (db) =>
+    db.query("select id, name, kind, enabled, countries, notes, terms_reviewed_at from source_catalog order by name"),
+  );
+  return c.json({ sources: rows.rows });
+});
+
+app.post("/api/admin/sources/:sourceId", async (c) => {
+  const id = c.get("claims").sub;
+  if (!(await isAdmin(id))) return c.json({ error: "Admins only." }, 403);
+  const body = await c.req.json<{ enabled?: boolean }>().catch(() => null);
+  if (typeof body?.enabled !== "boolean") return c.json({ error: "Expected enabled true or false." }, 400);
+  const row = await withUser(id, (db) =>
+    db.query<{ ok: boolean }>("select admin_set_source($1, $2) as ok", [c.req.param("sourceId"), body.enabled]),
+  );
+  if (!row.rows[0]?.ok) return c.json({ error: "That source was not found." }, 404);
+  return c.json({ ok: true });
+});
+
+app.post("/api/admin/users/:userId/plan", async (c) => {
+  const id = c.get("claims").sub;
+  if (!(await isAdmin(id))) return c.json({ error: "Admins only." }, 403);
+  const body = await c.req.json<{ planId?: string }>().catch(() => null);
+  if (!body?.planId) return c.json({ error: "Expected a planId." }, 400);
+  await withUser(id, (db) => db.query("select admin_set_user_plan($1, $2)", [c.req.param("userId"), body.planId]));
+  return c.json({ ok: true });
+});
+
+app.post("/api/admin/users/:userId/scope", async (c) => {
+  const id = c.get("claims").sub;
+  if (!(await isAdmin(id))) return c.json({ error: "Admins only." }, 403);
+  const body = await c.req.json<{ scope?: string }>().catch(() => null);
+  if (body?.scope !== "full" && body?.scope !== "admin_only") return c.json({ error: "Expected scope full or admin_only." }, 400);
+  await withUser(id, (db) => db.query("select admin_set_user_scope($1, $2)", [c.req.param("userId"), body.scope]));
+  return c.json({ ok: true });
+});
+
 app.get("/api/admin/users", async (c) => {  const id = c.get("claims").sub;
   if (!(await isAdmin(id))) return c.json({ error: "Admins only." }, 403);
   const query = (c.req.query("q") ?? "").trim();
