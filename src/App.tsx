@@ -4,7 +4,7 @@ import CvUpload from "./CvUpload";
 import Onboarding from "./Onboarding";
 import Admin from "./Admin";
 import Loader from "./Loader";
-import { api, EMPTY_PREFS, type ApplicationSummary, type ApplyTask, type Billing, type Channel, type FoundJob, type Integration, type OnboardingState, type Question, type Settings, type SourceInfo } from "./api";
+import { api, EMPTY_PREFS, type ApplicationSummary, type ApplyTask, type Billing, type Channel, type EmailSender, type FoundJob, type Integration, type OnboardingState, type Question, type Settings, type SourceInfo } from "./api";
 import { classifyApplyLink, type ApplyKind } from "../functions/api/lib/apply-kind";
 import { authClient } from "./auth";
 import { checkJob, lagosDate, MAX_AGE_DAYS } from "./rules";
@@ -210,6 +210,11 @@ function Scout() {
   const [billing, setBilling] = useState<Billing | null>(null);
   const [billingBusy, setBillingBusy] = useState(false);
   const [billingError, setBillingError] = useState("");
+  const [emailSender, setEmailSender] = useState<EmailSender | null>(null);
+  const [emailPlatform, setEmailPlatform] = useState(false);
+  const [emailBusy, setEmailBusy] = useState(false);
+  const [emailMessage, setEmailMessage] = useState("");
+  const [smtp, setSmtp] = useState({ host: "", port: "587", username: "", password: "", fromEmail: "", fromName: "" });
   const [adminUser, setAdminUser] = useState(false);
   const [deleteDraft, setDeleteDraft] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -425,6 +430,74 @@ function Scout() {
       setDeleteError(e instanceof Error ? e.message : "Your account could not be deleted.");
     } finally {
       setDeleteBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .emailSender()
+      .then((found) => {
+        if (!alive) return;
+        setEmailSender(found.sender);
+        setEmailPlatform(found.platform);
+      })
+      .catch(() => {
+        // An older API has no email integration route. The card stays hidden.
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const connectSmtp = async () => {
+    setEmailBusy(true);
+    setEmailMessage("");
+    try {
+      await api.connectSmtp({
+        host: smtp.host.trim(),
+        port: Number(smtp.port),
+        secure: Number(smtp.port) === 465,
+        username: smtp.username.trim(),
+        password: smtp.password,
+        fromEmail: smtp.fromEmail.trim(),
+        fromName: smtp.fromName.trim(),
+      });
+      const found = await api.emailSender();
+      setEmailSender(found.sender);
+      setSmtp((all) => ({ ...all, password: "" }));
+      setEmailMessage("Connected. Send a test email to check it.");
+    } catch (e) {
+      setEmailMessage(e instanceof Error ? e.message : "That email could not be connected.");
+    } finally {
+      setEmailBusy(false);
+    }
+  };
+
+  const testEmail = async () => {
+    setEmailBusy(true);
+    setEmailMessage("");
+    try {
+      const result = await api.testEmail();
+      setEmailMessage(`Test email sent to ${result.to}.`);
+    } catch (e) {
+      setEmailMessage(e instanceof Error ? e.message : "The test email failed.");
+    } finally {
+      setEmailBusy(false);
+    }
+  };
+
+  const disconnectEmail = async () => {
+    setEmailBusy(true);
+    setEmailMessage("");
+    try {
+      await api.disconnectEmail();
+      setEmailSender(null);
+      setEmailMessage("Using the Job Scout sender again.");
+    } catch (e) {
+      setEmailMessage(e instanceof Error ? e.message : "That email could not be disconnected.");
+    } finally {
+      setEmailBusy(false);
     }
   };
 
@@ -1248,6 +1321,60 @@ function Scout() {
                 </>
               )}
               {telegramError && <p className="error" role="alert">{telegramError}</p>}
+            </Card>
+            <Card
+              icon="Applying"
+              title="Sending email"
+              sub={emailSender?.provider === "smtp" ? `Sending from ${emailSender.external_id ?? "your address"}` : "Applications send from Job Scout, with replies to your address."}
+            >
+              {emailSender?.provider === "smtp" ? (
+                <>
+                  <p className="hint">Connected through {emailSender.metadata.host ?? "your mail server"}.</p>
+                  <div className="two actions">
+                    <button type="button" onClick={() => void testEmail()} disabled={emailBusy}>
+                      {emailBusy ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Sending...</span> : "Send test email"}
+                    </button>
+                    <button type="button" onClick={() => void disconnectEmail()} disabled={emailBusy}>Use Job Scout sender</button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="hint">{emailPlatform ? "Replies go straight to your inbox." : "The Job Scout sender is not configured on the server yet."}</p>
+                  <details>
+                    <summary>Connect your own email</summary>
+                    <div className="two">
+                      <label className="field" htmlFor="smtp-host">
+                        <span className="label">Mail server</span>
+                        <input id="smtp-host" placeholder="smtp.gmail.com" value={smtp.host} onChange={(e) => setSmtp((a) => ({ ...a, host: e.target.value }))} />
+                      </label>
+                      <label className="field" htmlFor="smtp-port">
+                        <span className="label">Port</span>
+                        <input id="smtp-port" inputMode="numeric" value={smtp.port} onChange={(e) => setSmtp((a) => ({ ...a, port: e.target.value }))} />
+                      </label>
+                      <label className="field" htmlFor="smtp-user">
+                        <span className="label">Username</span>
+                        <input id="smtp-user" autoComplete="username" placeholder="you@gmail.com" value={smtp.username} onChange={(e) => setSmtp((a) => ({ ...a, username: e.target.value }))} />
+                      </label>
+                      <label className="field" htmlFor="smtp-pass">
+                        <span className="label">Password or app password</span>
+                        <input id="smtp-pass" type="password" autoComplete="current-password" value={smtp.password} onChange={(e) => setSmtp((a) => ({ ...a, password: e.target.value }))} />
+                      </label>
+                      <label className="field" htmlFor="smtp-from">
+                        <span className="label">Send from</span>
+                        <input id="smtp-from" type="email" placeholder="you@gmail.com" value={smtp.fromEmail} onChange={(e) => setSmtp((a) => ({ ...a, fromEmail: e.target.value }))} />
+                      </label>
+                      <label className="field" htmlFor="smtp-name">
+                        <span className="label">Your name on the email</span>
+                        <input id="smtp-name" value={smtp.fromName} onChange={(e) => setSmtp((a) => ({ ...a, fromName: e.target.value }))} />
+                      </label>
+                    </div>
+                    <button type="button" className="primary" onClick={() => void connectSmtp()} disabled={emailBusy}>
+                      {emailBusy ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Checking the server...</span> : "Connect email"}
+                    </button>
+                  </details>
+                </>
+              )}
+              {emailMessage && <p className="hint" role="status">{emailMessage}</p>}
             </Card>
             <Card icon="shield" title="Plan and billing">
               {billing ? (

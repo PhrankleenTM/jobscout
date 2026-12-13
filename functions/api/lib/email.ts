@@ -1,6 +1,9 @@
 // Sends application email from the platform domain, with the applicant's
-// address as reply-to. Falls back to the Gmail sender for local use.
+// address as reply-to. A user's own SMTP server takes over when connected.
+import type { Pool, PoolClient } from "pg";
 import { sendMail, type MailInput } from "./mail";
+import { encryptionKey, openSecret, type SealedSecret } from "./secrets";
+import { sendSmtp, type SmtpConfig } from "./smtp";
 
 export interface OutgoingEmail {
   to: string;
@@ -74,4 +77,61 @@ export async function sendApplicationEmail(input: OutgoingEmail): Promise<{ id: 
     attachment: input.attachment,
   };
   return sendMail(legacy);
+}
+
+interface SmtpMetadata {
+  host?: string;
+  port?: number;
+  secure?: boolean;
+  fromEmail?: string;
+  fromName?: string;
+}
+
+async function withUser<T>(pool: Pool, userId: string, fn: (db: PoolClient) => Promise<T>): Promise<T> {
+  const db = await pool.connect();
+  try {
+    await db.query("begin");
+    await db.query("select set_config('app.user_id', $1, true)", [userId]);
+    const result = await fn(db);
+    await db.query("commit");
+    return result;
+  } catch (error) {
+    await db.query("rollback").catch(() => {});
+    throw error;
+  } finally {
+    db.release();
+  }
+}
+
+/** The user's connected SMTP sender, or null when they use the platform one. */
+export async function loadSmtp(pool: Pool, userId: string): Promise<SmtpConfig | null> {
+  return withUser(pool, userId, async (db) => {
+    const row = await db.query(
+      "select external_id, sealed_secret, metadata from integrations where user_id = $1 and provider = 'smtp' and status = 'connected' limit 1",
+      [userId],
+    );
+    const found = row.rows[0];
+    if (!found?.sealed_secret) return null;
+    const meta = (found.metadata ?? {}) as SmtpMetadata;
+    const secret = JSON.parse(openSecret(found.sealed_secret as SealedSecret, encryptionKey(process.env.APP_ENCRYPTION_KEY))) as {
+      username?: string;
+      password?: string;
+    };
+    return {
+      host: meta.host ?? "",
+      port: Number(meta.port ?? 587),
+      secure: Boolean(meta.secure),
+      username: secret.username ?? "",
+      password: secret.password ?? "",
+      fromEmail: found.external_id ?? meta.fromEmail ?? "",
+      fromName: meta.fromName ?? "",
+    };
+  });
+}
+
+/** Sends from the user's own address when connected, otherwise the platform. */
+export async function sendForUser(pool: Pool, userId: string, input: OutgoingEmail): Promise<{ id: string }> {
+  const smtp = await loadSmtp(pool, userId);
+  if (!smtp) return sendApplicationEmail(input);
+  return sendSmtp(smtp, input);
 }

@@ -3,7 +3,7 @@
 import { pathToFileURL } from "node:url";
 import { Pool, type PoolClient } from "pg";
 import type { ApplicationDraft } from "../functions/api/lib/tailor";
-import { sendApplicationEmail } from "../functions/api/lib/email";
+import { sendForUser } from "../functions/api/lib/email";
 import { renderCv } from "../functions/api/lib/pdf";
 import type { Preferences } from "../src/types";
 import { notifyUser } from "./notify";
@@ -126,7 +126,7 @@ export async function runAutoSendForUser(userId: string): Promise<{ sent: number
           emailBody: row.email_body ?? "",
         };
         const pdf = await renderCv(draft, gate.prefs);
-        await sendApplicationEmail({
+        await sendForUser(pool, userId, {
           to,
           replyTo: gate.prefs.email,
           subject: gate.settings.test_mode ? `[TEST] ${draft.emailSubject}` : draft.emailSubject,

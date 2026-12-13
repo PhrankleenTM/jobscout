@@ -173,6 +173,14 @@ export interface Integration {
   updated_at: string;
 }
 
+export interface EmailSender {
+  provider: "smtp" | "email";
+  status: string;
+  external_id: string | null;
+  metadata: { host?: string; port?: number; secure?: boolean; fromEmail?: string; fromName?: string };
+  updated_at: string;
+}
+
 export interface OnboardingState {
   onboarding_state: "started" | "profile" | "cv" | "preferences" | "integrations" | "plan" | "ready";
   full_name: string;
@@ -379,6 +387,19 @@ export const api = {
   telegramLink: () => request<{ url: string; expiresInMinutes: number }>("/api/integrations/telegram/link", { method: "POST" }),
 
   disconnectTelegram: () => request<{ ok: true }>("/api/integrations/telegram", { method: "DELETE" }),
+
+  emailSender: () => request<{ sender: EmailSender | null; platform: boolean }>("/api/integrations/email"),
+
+  connectSmtp: (input: { host: string; port: number; secure: boolean; username: string; password: string; fromEmail: string; fromName: string }) =>
+    request<{ ok: true }>("/api/integrations/email/smtp", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    }),
+
+  testEmail: () => request<{ ok: true; to: string }>("/api/integrations/email/test", { method: "POST" }),
+
+  disconnectEmail: () => request<{ ok: true }>("/api/integrations/email", { method: "DELETE" }),
 
   setSource: (sourceId: string, enabled: boolean) =>
     request<{ source: { source_id: string; enabled: boolean } }>(`/api/sources/${sourceId}`, {

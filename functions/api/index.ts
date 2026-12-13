@@ -7,7 +7,9 @@ import { attachDatabasePool } from "@neon/functions";
 import { answerKey } from "./lib/answers";
 import { paystackEventId, verifyPaystackSignature, type PaystackEvent } from "./lib/paystack";
 import { cvFileName, renderCv } from "./lib/pdf";
-import { sendApplicationEmail } from "./lib/email";
+import { loadSmtp, sendForUser } from "./lib/email";
+import { sendSmtp, verifySmtp, type SmtpConfig } from "./lib/smtp";
+import { encryptionKey, sealSecret } from "./lib/secrets";
 import { answerCallback, editTelegram, sendTelegramTo } from "./lib/telegram";
 import { generateApplication, verifyTruth, type JobInput } from "./lib/tailor";
 import { releaseAiCall, reserveAiCall } from "./lib/ai-budget";
@@ -1042,6 +1044,89 @@ app.delete("/api/integrations/telegram", async (c) => {
   return c.json({ ok: true });
 });
 
+// Sending email: the platform sender by default, or the user's own mail server.
+app.get("/api/integrations/email", async (c) => {
+  const id = c.get("claims").sub;
+  const row = await withUser(id, (db) =>
+    db.query(
+      "select provider, status, external_id, metadata, updated_at from integrations where user_id = $1 and provider in ('smtp','email') order by updated_at desc limit 1",
+      [id],
+    ),
+  );
+  return c.json({ sender: row.rows[0] ?? null, platform: Boolean(process.env.EMAIL_FROM) });
+});
+
+app.put("/api/integrations/email/smtp", async (c) => {
+  const id = c.get("claims").sub;
+  if (!process.env.APP_ENCRYPTION_KEY) return c.json({ error: "Email connection is not set up on the server yet." }, 503);
+  const body = await c.req
+    .json<{ host?: string; port?: number; secure?: boolean; username?: string; password?: string; fromEmail?: string; fromName?: string }>()
+    .catch(() => null);
+  const host = body?.host?.trim() ?? "";
+  const port = Number(body?.port ?? 587);
+  const fromEmail = body?.fromEmail?.trim() ?? "";
+  const password = body?.password ?? "";
+  if (!host || host.length > 200 || !/^[a-z0-9.-]+$/i.test(host)) return c.json({ error: "Enter the mail server host, like smtp.gmail.com." }, 400);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return c.json({ error: "Enter a valid port, usually 587 or 465." }, 400);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(fromEmail)) return c.json({ error: "Enter the address you will send from." }, 400);
+  if (!password) return c.json({ error: "Enter the password or app password." }, 400);
+  if (password.length > 500) return c.json({ error: "That password is too long." }, 400);
+
+  const config: SmtpConfig = {
+    host,
+    port,
+    secure: Boolean(body?.secure) || port === 465,
+    username: body?.username?.trim() ?? "",
+    password,
+    fromEmail,
+    fromName: body?.fromName?.trim() ?? "",
+  };
+  try {
+    await verifySmtp(config);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return c.json({ error: `The mail server refused the connection: ${message.slice(0, 160)}` }, 400);
+  }
+
+  const sealed = sealSecret(JSON.stringify({ username: config.username, password }), encryptionKey(process.env.APP_ENCRYPTION_KEY));
+  await withUser(id, (db) =>
+    db.query(
+      `insert into integrations (user_id, provider, status, external_id, sealed_secret, metadata)
+       values ($1, 'smtp', 'connected', $2, $3::jsonb, $4::jsonb)
+       on conflict (user_id, provider) do update
+       set status = 'connected', external_id = excluded.external_id,
+           sealed_secret = excluded.sealed_secret, metadata = excluded.metadata, updated_at = now()`,
+      [id, fromEmail, JSON.stringify(sealed), JSON.stringify({ host, port, secure: config.secure, fromEmail, fromName: config.fromName })],
+    ),
+  );
+  return c.json({ ok: true });
+});
+
+app.post("/api/integrations/email/test", async (c) => {
+  const id = c.get("claims").sub;
+  const smtp = await loadSmtp(pool, id);
+  if (!smtp) return c.json({ error: "Connect your email first." }, 400);
+  const prefs = await withUser(id, (db) => db.query("select data from preferences where user_id = $1", [id]));
+  const to = String((prefs.rows[0]?.data as { email?: string } | undefined)?.email ?? "") || smtp.fromEmail;
+  try {
+    await sendSmtp(smtp, {
+      to,
+      subject: "Job Scout test email",
+      body: "Your email is connected. Job Scout can now send applications from this address.",
+    });
+    return c.json({ ok: true, to });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return c.json({ error: `The test email failed: ${message.slice(0, 160)}` }, 502);
+  }
+});
+
+app.delete("/api/integrations/email", async (c) => {
+  const id = c.get("claims").sub;
+  await withUser(id, (db) => db.query("delete from integrations where user_id = $1 and provider in ('smtp','email')", [id]));
+  return c.json({ ok: true });
+});
+
 app.get("/api/applications", async (c) => {
   const id = c.get("claims").sub;
   const rows = await withUser(id, (db) =>
@@ -1158,7 +1243,7 @@ app.post("/api/applications/:applicationId/send", async (c) => {
       if (bytes) attachment = { fileName: file.file_name, content: Buffer.from(bytes) };
     }
 
-    const sent = await sendApplicationEmail({
+    const sent = await sendForUser(pool, id, {
       to,
       replyTo: loaded.prefs.email,
       subject: loaded.test_mode ? `[TEST] ${loaded.email_subject ?? `Application for ${loaded.title}`}` : (loaded.email_subject ?? `Application for ${loaded.title}`),
