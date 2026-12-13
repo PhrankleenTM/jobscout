@@ -429,8 +429,14 @@ app.get("/api/admin/overview", async (c) => {
   return c.json(data);
 });
 
-app.get("/api/admin/users", async (c) => {
+app.get("/api/admin/metrics", async (c) => {
   const id = c.get("claims").sub;
+  if (!(await isAdmin(id))) return c.json({ error: "Admins only." }, 403);
+  const row = await withUser(id, (db) => db.query<{ metrics: Record<string, unknown> }>("select admin_metrics() as metrics"));
+  return c.json({ metrics: row.rows[0]?.metrics ?? {} });
+});
+
+app.get("/api/admin/users", async (c) => {  const id = c.get("claims").sub;
   if (!(await isAdmin(id))) return c.json({ error: "Admins only." }, 403);
   const query = (c.req.query("q") ?? "").trim();
   const rows = await withUser(id, (db) => db.query("select * from admin_user_list($1, 50)", [query]));

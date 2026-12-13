@@ -311,6 +311,13 @@ pre {
 
 .admin-stats { display:flex; flex-wrap:wrap; gap:6px 18px; margin:4px 0 10px; font-size:13px; color:var(--muted) }
 .admin-stats b { color:var(--fg); font-size:15px }
+.metric-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); gap:8px }
+.metric { background:var(--field); border:1px solid var(--line); border-radius:8px; padding:8px 10px; display:flex; flex-direction:column; gap:1px }
+.metric b { font-size:17px; letter-spacing:-.02em }
+.metric span { font-size:11.5px; color:var(--muted) }
+.bar-row { display:grid; grid-template-columns:34px 1fr 26px; align-items:center; gap:8px; font-size:11.5px; margin-top:5px; color:var(--muted) }
+.bar-row b { color:var(--fg); font-variant-numeric:tabular-nums; text-align:right }
+.bar-row .bar { height:5px }
 
 /* Sign in and onboarding */
 .auth { max-width:420px; margin-inline:auto; display:flex; flex-direction:column }

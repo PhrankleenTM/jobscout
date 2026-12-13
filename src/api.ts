@@ -52,6 +52,25 @@ export interface AdminOverview {
   jobs: AdminJob[];
 }
 
+export interface FounderMetrics {
+  users: number;
+  activePlans: number;
+  proUsers: number;
+  jobs: number;
+  shortlisted: number;
+  applications: number;
+  sent: number;
+  replied: number;
+  interviews: number;
+  offers: number;
+  openQuestions: number;
+  aiCallsToday: number;
+  emails30d: number;
+  queue: Record<string, number>;
+  jobsByDay: { day: string; n: number }[];
+  sentByDay: { day: string; n: number }[];
+}
+
 export interface AdminUser {
   user_id: string;
   email: string;
@@ -283,6 +302,8 @@ export const api = {
   cancelPlan: () => request<{ subscription: { plan_id: string; status: string } }>("/api/billing/cancel", { method: "POST" }),
 
   adminOverview: () => request<AdminOverview>("/api/admin/overview"),
+
+  adminMetrics: () => request<{ metrics: FounderMetrics }>("/api/admin/metrics"),
 
   adminUsers: (query: string) => request<{ users: AdminUser[] }>(`/api/admin/users?q=${encodeURIComponent(query)}`),
 

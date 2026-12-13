@@ -1,12 +1,46 @@
 // Admin console. The API refuses every call unless the signed-in user is in admins.
 import { useEffect, useState } from "react";
-import { api, type AdminOverview, type AdminUser, type AuditEntry } from "./api";
+import { api, type AdminOverview, type AdminUser, type AuditEntry, type FounderMetrics } from "./api";
 
 const short = (id: string | null) => (id ? id.slice(0, 8) : "none");
 const when = (iso: string) => new Date(iso).toLocaleString();
 
+function MiniBars({ title, rows }: { title: string; rows: { day: string; n: number }[] }) {
+  const max = Math.max(1, ...rows.map((row) => row.n));
+  return (
+    <div>
+      <p className="label">{title}</p>
+      {rows.length === 0 && <p className="hint">Nothing yet.</p>}
+      {rows.map((row) => (
+        <div className="bar-row" key={row.day}>
+          <span>{row.day}</span>
+          <div className="bar"><div style={{ width: `${Math.round((row.n / max) * 100)}%` }} /></div>
+          <b>{row.n}</b>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const METRICS: [string, Exclude<keyof FounderMetrics, "queue" | "jobsByDay" | "sentByDay">][] = [
+  ["Users", "users"],
+  ["Active plans", "activePlans"],
+  ["Pro", "proUsers"],
+  ["Jobs", "jobs"],
+  ["Shortlisted", "shortlisted"],
+  ["Applications", "applications"],
+  ["Sent", "sent"],
+  ["Replied", "replied"],
+  ["Interviews", "interviews"],
+  ["Offers", "offers"],
+  ["Open questions", "openQuestions"],
+  ["AI calls today", "aiCallsToday"],
+  ["Emails 30d", "emails30d"],
+];
+
 export default function Admin() {
   const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [metrics, setMetrics] = useState<FounderMetrics | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [query, setQuery] = useState("");
@@ -16,10 +50,11 @@ export default function Admin() {
   const load = async (search = query) => {
     setError("");
     try {
-      const [o, u, a] = await Promise.all([api.adminOverview(), api.adminUsers(search), api.adminAudit()]);
+      const [o, u, a, m] = await Promise.all([api.adminOverview(), api.adminUsers(search), api.adminAudit(), api.adminMetrics()]);
       setOverview(o);
       setUsers(u.users);
       setAudit(a.entries);
+      setMetrics(m.metrics);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Admin data could not be loaded.");
     }
@@ -59,6 +94,31 @@ export default function Admin() {
   return (
     <>
       {error && <p className="error" role="alert">{error}</p>}
+
+      <section className="card">
+        <div className="card-head"><div><h2>Founder metrics</h2><p className="hint">The numbers to watch first.</p></div></div>
+        {metrics ? (
+          <>
+            <div className="metric-grid">
+              {METRICS.map(([label, key]) => (
+                <div className="metric" key={key}><b>{metrics[key]}</b><span>{label}</span></div>
+              ))}
+            </div>
+            <div className="two">
+              <MiniBars title="Jobs found, 14 days" rows={metrics.jobsByDay} />
+              <MiniBars title="Applications sent, 14 days" rows={metrics.sentByDay} />
+            </div>
+            <div className="chips">
+              {Object.entries(metrics.queue).length === 0 && <span className="hint">Queue is empty.</span>}
+              {Object.entries(metrics.queue).map(([status, count]) => (
+                <span className="chip" key={status}>{status}: {count}</span>
+              ))}
+            </div>
+          </>
+        ) : (
+          <p className="hint">Loading...</p>
+        )}
+      </section>
 
       <section className="card">
         <div className="card-head">
