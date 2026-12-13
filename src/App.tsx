@@ -105,17 +105,26 @@ function aiReasons(text: string | null): string[] {
 }
 
 /** One plain line about the last scan, so an empty list is never a mystery. */
+function ago(iso: string): string {
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return `${Math.round(hours / 24)} d ago`;
+}
+
 function scanSummary(status: ScanStatus): string {
   if (status.paused) return "Scanning is paused.";
   const job = status.job;
   if (!job) return "No scan has run yet.";
   if (job.status === "queued") return "A scan is waiting for the worker.";
   if (job.status === "running") return "A scan is running now.";
-  if (job.status === "done" && job.error) return `Last scan stopped: ${job.error}`;
+  if (job.status === "done" && job.error) return `Last scan ${ago(job.updated_at)} stopped: ${job.error}`;
   if (job.status === "done") {
-    return `Last scan finished at ${new Date(job.updated_at).toLocaleTimeString()} and found ${status.found} in the last day.`;
+    return `Last scan ${ago(job.updated_at)} found ${status.found} in the last day.`;
   }
-  return `Last scan: ${job.status}${job.error ? ` (${job.error})` : ""}.`;
+  return `Last scan ${ago(job.updated_at)}: ${job.status}${job.error ? ` (${job.error})` : ""}.`;
 }
 
 // Made-up listings, only to show how your settings filter jobs.
@@ -1076,7 +1085,16 @@ function Scout() {
                 ))}
               </div>
               {jobsError && <p className="error" role="alert">{jobsError}</p>}
-              {jobs.length > 0 && shownJobs.length === 0 && <p className="hint">No open jobs in that group.</p>}
+              {jobs.length === 0 ? (
+                <div className="empty">
+                  <b>Nothing left to review</b>
+                  <p className="hint">
+                    Everything open is either already applied to or marked "Not for me". A new scan will add more, or bring one back from the lists below.
+                  </p>
+                </div>
+              ) : shownJobs.length === 0 ? (
+                <p className="hint">No open jobs in that group.</p>
+              ) : null}
               {shownJobs.map((job) => (
                 <article className="job-row" key={job.id}>
                   <div>
