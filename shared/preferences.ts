@@ -54,6 +54,26 @@ export function parsePreferences(value: unknown): Preferences {
   return preferencesSchema.parse(merged);
 }
 
+/**
+ * Lenient merge for stored data the worker must not crash on. It fills missing
+ * fields and repairs array fields, but does not reject odd values.
+ */
+export function mergePreferences(value: unknown): Preferences {
+  const stored = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const merged = { ...EMPTY_PREFERENCES, ...stored } as Preferences;
+  const arrayKeys = [
+    "roles", "levels", "jobTypes", "workModes", "locations",
+    "blockedCompanies", "blockedWords", "hideEmployers", "sources",
+  ] as const;
+  for (const key of arrayKeys) {
+    if (!Array.isArray(merged[key])) (merged as unknown as Record<string, unknown>)[key] = EMPTY_PREFERENCES[key];
+  }
+  if (typeof merged.maxAgeDays !== "number" || !Number.isFinite(merged.maxAgeDays)) merged.maxAgeDays = EMPTY_PREFERENCES.maxAgeDays;
+  if (typeof merged.minScore !== "number" || !Number.isFinite(merged.minScore)) merged.minScore = EMPTY_PREFERENCES.minScore;
+  if (typeof merged.dailyCap !== "number" || !Number.isFinite(merged.dailyCap)) merged.dailyCap = EMPTY_PREFERENCES.dailyCap;
+  return merged;
+}
+
 export function safeParsePreferences(value: unknown): { ok: true; value: Preferences } | { ok: false; error: string } {
   try {
     return { ok: true, value: parsePreferences(value) };

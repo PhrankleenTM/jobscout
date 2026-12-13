@@ -6,6 +6,7 @@ import type { ApplicationDraft } from "../functions/api/lib/tailor";
 import { sendForUser } from "../functions/api/lib/email";
 import { renderCv } from "../functions/api/lib/pdf";
 import type { Preferences } from "../src/types";
+import { mergePreferences } from "../shared/preferences";
 import { notifyUser } from "./notify";
 
 try {
@@ -44,7 +45,7 @@ export async function runAutoSendForUser(userId: string): Promise<{ sent: number
 
   try {
   const gate = await withUser(async (db) => {
-    const prefs = (await db.query("select data from preferences")).rows[0].data as Preferences;
+    const prefs = mergePreferences((await db.query("select data from preferences")).rows[0].data);
     const settings = (await db.query("select paused, auto_send_enabled, approvals_count, test_mode, test_email, daily_send_date, daily_send_count from settings")).rows[0];
     if (!settings) return { stop: "No settings row." };
     if (settings.paused) return { stop: "Everything is paused." };

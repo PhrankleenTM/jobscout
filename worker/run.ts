@@ -10,6 +10,7 @@ import type { FeedbackExample, ScoreJob } from "./ai/types";
 import { classifyApplyLink } from "../functions/api/lib/apply-kind";
 import { checkJob, roleMatches } from "../src/rules";
 import type { Preferences } from "../src/types";
+import { mergePreferences } from "../shared/preferences";
 import { notifyUser } from "./notify";
 import { hotNigerianJobs } from "./sources/hotnigerianjobs";import { indeedAlerts } from "./sources/indeed";
 import { jobbermanAlerts } from "./sources/jobberman";
@@ -132,7 +133,7 @@ export async function runScanForUser(userId: string): Promise<void> {
   try {
     const { prefs, summary } = await withUser(async (db) => {
       const prefsRow = await db.query("select data from preferences where user_id = $1", [userId]);
-      const prefs = (prefsRow.rows[0]?.data ?? {}) as Preferences;
+      const prefs = mergePreferences(prefsRow.rows[0]?.data);
 
       const channels = await db.query(
         "select username from telegram_channels where user_id = $1 and enabled order by added_at",

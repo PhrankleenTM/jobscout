@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parsePreferences, safeParsePreferences } from "../shared/preferences";
+import { parsePreferences, mergePreferences, safeParsePreferences } from "../shared/preferences";
 import { EMPTY_PREFERENCES } from "../shared/defaults";
 
 test("empty stored preferences become safe defaults", () => {
@@ -38,4 +38,12 @@ test("wrong types are rejected instead of written", () => {
 test("unknown fields are ignored but known fields keep their defaults", () => {
   const prefs = parsePreferences({ somethingNew: true });
   assert.equal(prefs.email, EMPTY_PREFERENCES.email);
+});
+
+test("legacy stored preferences keep arrays so the worker does not crash", () => {
+  const prefs = mergePreferences({ roles: ["Frontend developer"], maxAgeDays: "old" });
+  assert.ok(Array.isArray(prefs.workModes));
+  assert.ok(Array.isArray(prefs.locations));
+  assert.ok(Array.isArray(prefs.levels));
+  assert.equal(prefs.maxAgeDays, EMPTY_PREFERENCES.maxAgeDays);
 });

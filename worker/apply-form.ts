@@ -2,6 +2,7 @@
 import { Pool } from "pg";
 import { fillApplicationForm } from "./form-fill";
 import type { Preferences } from "../src/types";
+import { mergePreferences } from "../shared/preferences";
 
 try {
   process.loadEnvFile(".env.local");
@@ -29,7 +30,7 @@ pool.on("error", (error) => console.error("Database pool error:", error.message)
 const db = await pool.connect();
 await db.query("begin");
 await db.query("select set_config('app.user_id', $1, true)", [userId]);
-const prefs = (await db.query("select data from preferences")).rows[0].data as Preferences;
+const prefs = mergePreferences((await db.query("select data from preferences")).rows[0].data);
 const savedAnswers = (
   await db.query("select answer_key as \"answerKey\", question, answer from saved_answers where user_id = $1", [userId])
 ).rows;

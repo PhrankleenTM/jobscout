@@ -6,6 +6,7 @@ import { Pool } from "pg";
 import { generateApplication, verifyTruth, type JobInput } from "../functions/api/lib/tailor";
 import { cvFileName, renderCv } from "../functions/api/lib/pdf";
 import type { Preferences } from "../src/types";
+import { mergePreferences } from "../shared/preferences";
 
 try {
   process.loadEnvFile(".env.local");
@@ -27,7 +28,7 @@ const client = await pool.connect();
 await client.query("begin");
 await client.query("select set_config('app.user_id', $1, true)", [userId]);
 const prefsRow = await client.query("select data from preferences where user_id = $1", [userId]);
-const prefs = prefsRow.rows[0].data as Preferences;
+const prefs = mergePreferences(prefsRow.rows[0].data);
 const jobs = await client.query(
   `select id, title, company, location, work_mode, posted_at, deadline, monthly_salary, description, source_url, apply_email, score
    from jobs

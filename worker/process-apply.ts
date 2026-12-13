@@ -8,6 +8,7 @@ import { Pool, type PoolClient } from "pg";
 import { answerKey } from "../functions/api/lib/answers";
 import { renderCv } from "../functions/api/lib/pdf";
 import type { Preferences } from "../src/types";
+import { mergePreferences } from "../shared/preferences";
 import { fillApplicationForm } from "./form-fill";
 import { notifyUser } from "./notify";
 
@@ -77,7 +78,7 @@ export async function runApplyForUser(userId: string): Promise<{ filled: number;
     });
     if (!claimed) continue;
 
-    const prefs = task.prefs as Preferences;
+    const prefs = mergePreferences(task.prefs);
     let cvPath = "";
     try {
       const pdf = await renderCv(
