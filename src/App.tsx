@@ -230,6 +230,7 @@ function Scout() {
   const [emailMessage, setEmailMessage] = useState("");
   const [smtp, setSmtp] = useState({ host: "", port: "587", username: "", password: "", fromEmail: "", fromName: "" });
   const [adminUser, setAdminUser] = useState(false);
+  const [adminOnly, setAdminOnly] = useState(false);
   const [deleteDraft, setDeleteDraft] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -263,6 +264,7 @@ function Scout() {
         setSettings(state.settings);
         setQuestions(state.questions ?? []);
         setAdminUser(Boolean(state.admin));
+        setAdminOnly(Boolean(state.adminOnly));
         setSaved("saved");
       })
       .catch((e: unknown) => {
@@ -927,6 +929,31 @@ function Scout() {
   const JOB_GROUPS = ["New", "Review", "In progress", "Needs you"] as const;
   const shownJobs = jobFilter === "all" ? jobs : jobs.filter((job) => jobGroup(job) === jobFilter);
   const jobCount = (group: string) => jobs.filter((job) => jobGroup(job) === group).length;
+
+  // Staff accounts see the admin panels only, never jobs or applications.
+  if (adminOnly) {
+    return (
+      <div className="app">
+        <header className="topbar">
+          <div className="brand">
+            <span className="brand-mark"><Icon name="target" /></span>
+            Job Scout
+          </div>
+          <div className="topbar-actions">
+            <span className="save-state">Staff</span>
+            <button className="link signout" type="button" onClick={() => authClient.signOut()}>Sign out</button>
+          </div>
+        </header>
+        <main>
+          <div className="page-head">
+            <h1>Admin</h1>
+            <p className="hint">Operations only.</p>
+          </div>
+          <Admin />
+        </main>
+      </div>
+    );
+  }
 
   // A new account finishes setup before it sees the dashboard.
   if (onboarding && onboarding.onboarding_state !== "ready") {

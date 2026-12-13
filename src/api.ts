@@ -31,6 +31,7 @@ export interface State {
   cvUrl: string | null;
   questions?: Question[];
   admin?: boolean;
+  adminOnly?: boolean;
 }
 
 export interface AdminJob {

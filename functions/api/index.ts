@@ -165,13 +165,18 @@ app.get("/api/state", async (c) => {
        limit 50`,
       [id],
     );
-    const admin = await db.query<{ admin: boolean }>("select is_admin() as admin");
+    const admin = await db.query<{ admin: boolean; admin_only: boolean }>(
+      `select is_admin() as admin,
+              exists (select 1 from admins where user_id = $1 and scope = 'admin_only') as admin_only`,
+      [id],
+    );
     return {
       preferences: prefs.rows[0]?.data ?? null,
       settings: settings.rows[0] ?? null,
       cv: cv.rows[0] ?? null,
       questions: questions.rows,
       admin: admin.rows[0]?.admin ?? false,
+      adminOnly: admin.rows[0]?.admin_only ?? false,
     };
   });
 
