@@ -45,6 +45,12 @@ export async function askGemini(prompt: string, system: string, maxTokens = 4000
 }
 
 export function parseJson<T>(text: string): T {
-  const cleaned = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
-  return JSON.parse(cleaned) as T;
+  const cleaned = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+  // Models sometimes leave a trailing comma before a closing bracket.
+  const repaired = cleaned.replace(/,\s*([}\]])/g, "$1");
+  try {
+    return JSON.parse(repaired) as T;
+  } catch {
+    throw new Error("The AI answer was incomplete and could not be read.");
+  }
 }

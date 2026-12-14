@@ -1368,15 +1368,16 @@ app.post("/api/applications/:applicationId/send", async (c) => {
     });
     return c.json({ ok: true, to, testMode: Boolean(loaded.test_mode), messageId: sent.id });
   } catch (error) {
+    console.error("send failed", error);
+    const friendly = "The email could not be sent. Check your email connection, then try again.";
     await withUser(id, (db) =>
       db.query("update applications set status = 'approved', error = $3, updated_at = now() where id = $1 and user_id = $2", [
         applicationId,
         id,
-        error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+        friendly,
       ]),
     );
-    console.error("send failed", error);
-    return c.json({ error: error instanceof Error ? error.message : "The email could not be sent." }, 502);
+    return c.json({ error: friendly }, 502);
   }
 });
 

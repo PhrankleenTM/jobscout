@@ -138,8 +138,20 @@ export async function generateApplication(
   prefs: Preferences,
   answers: { question: string; answer: string }[] = [],
 ): Promise<ApplicationDraft> {
-  const text = await askGemini(buildApplicationPrompt(job, prefs, answers), SOURCE_SYSTEM, 3500);
-  const raw = parseJson<ApplicationDraft>(text);
+  const prompt = buildApplicationPrompt(job, prefs, answers);
+  const text = await askGemini(prompt, SOURCE_SYSTEM, 6000);
+  let raw: ApplicationDraft;
+  try {
+    raw = parseJson<ApplicationDraft>(text);
+  } catch {
+    // A malformed or cut-off answer is worth one more, explicit attempt.
+    const retry = await askGemini(
+      `${prompt}\n\nIMPORTANT: your previous answer could not be parsed as JSON. Return one complete JSON object. Close every string and array, and do not use trailing commas.`,
+      SOURCE_SYSTEM,
+      8000,
+    );
+    raw = parseJson<ApplicationDraft>(retry);
+  }
   return {
     cv: {
       headline: String(raw.cv?.headline ?? ""),
@@ -255,7 +267,9 @@ export async function verifyTruth(draft: ApplicationDraft, job: JobInput, prefs:
     }
     if (result.supported === false && problems.length === 0) problems.push("The checker found unsupported details.");
   } catch (error) {
-    problems.push(`The fact checker could not finish: ${error instanceof Error ? error.message : String(error)}`);
+    // Keep the technical detail in the server log, never in the draft notes.
+    console.error("fact check failed", error);
+    problems.push("The automatic fact check could not finish. Please read the draft carefully before sending.");
   }
   return { supported: problems.length === 0, problems };
 }
