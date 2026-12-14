@@ -13,7 +13,6 @@ import { REJECT_REASONS, type Feedback, type Job, type Preferences } from "./typ
 
 const TABS = ["Home", "Jobs", "Settings", "Applications"] as const;
 type Tab = (typeof TABS)[number] | "Admin";
-const APP_STATUSES = ["draft", "approved", "sending", "sent", "replied", "interview", "offer", "rejected", "skipped"] as const;
 
 const PAGE_HINTS: Record<Tab, string> = {
   Home: "",
@@ -357,7 +356,6 @@ function Scout() {
   const [scanMessage, setScanMessage] = useState("");
   const [scanStatus, setScanStatus] = useState<ScanStatus | null>(null);
   const [rejecting, setRejecting] = useState<string[]>([]);
-  const [appFilter, setAppFilter] = useState<string>("all");
   const [jobFilter, setJobFilter] = useState<string>("all");
   const skipSave = useRef(true);
 
@@ -1211,10 +1209,9 @@ function Scout() {
       return [...all.filter((f) => f.jobId !== jobId), { ...old, ...patch }];
     });
 
-  // A prepared draft is not an application yet. It stays on its job card until approved.
-  const visibleApps = apps.filter((app) => app.status !== "draft");
-  const shownApps = appFilter === "all" ? visibleApps : visibleApps.filter((app) => app.status === appFilter);
-  const appCount = (status: string) => visibleApps.filter((app) => app.status === status).length;
+  // Only applications that actually went out. Drafts and approved-but-unsent stay on their job card.
+  const SENT_STATUSES = ["sent", "replied", "interview", "offer", "rejected"];
+  const visibleApps = apps.filter((app) => SENT_STATUSES.includes(app.status));
 
   const jobGroup = (job: FoundJob) => {
     const task = tasks.find((t) => t.application_id === job.application_id);
@@ -2006,29 +2003,18 @@ function Scout() {
         {tab === "Applications" && (
           <>
 
-          <Card icon="Applications" title="Applications" sub="Prepared, approved, sent and their outcomes.">
+          <Card icon="Applications" title="Applications" sub="Sent applications and their outcomes.">
             {appsError && <p className="error" role="alert">{appsError}</p>}
             {visibleApps.length === 0 ? (
               <div className="empty">
                 <img className="empty-art" src="/brand/product/jobscout-empty-state.svg" alt="" width={120} height={120} />
-                <b>No applications yet</b>
-                <p className="hint">Prepare one from the Jobs tab and it will appear here.</p>
+                <b>No sent applications yet</b>
+                <p className="hint">Prepare and send one from the Jobs tab and it will appear here.</p>
                 <button type="button" onClick={() => setTab("Jobs")}>Go to jobs</button>
               </div>
             ) : (
               <>
-                <div className="chips">
-                  <button type="button" className="chip" aria-pressed={appFilter === "all"} onClick={() => setAppFilter("all")}>All ({visibleApps.length})</button>
-                  {APP_STATUSES.filter((status) => appCount(status) > 0).map((status) => (
-                    <button type="button" key={status} className="chip" aria-pressed={appFilter === status} onClick={() => setAppFilter(status)}>
-                      {status} ({appCount(status)})
-                    </button>
-                  ))}
-                </div>
-                {shownApps.length === 0 ? (
-                  <p className="hint">No applications with that status.</p>
-                ) : (
-                  shownApps.map((app) => {
+                {visibleApps.map((app) => {
                     const open = openApp === app.id;
                     return (
                       <article className={`job-row ${open ? "open" : ""}`} key={app.id}>
@@ -2072,8 +2058,7 @@ function Scout() {
                         </div>
                       </article>
                     );
-                  })
-                )}
+                  })}
               </>
             )}
           </Card>
