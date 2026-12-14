@@ -7,7 +7,7 @@ import { Pool, type PoolClient } from "pg";
 import { gemini, geminiConfigured } from "./ai/gemini";
 import { AiDailyLimitError, budgetWarning, releaseAiCall, reserveAiCall } from "../functions/api/lib/ai-budget";
 import type { FeedbackExample, ScoreJob } from "./ai/types";
-import { classifyApplyLink } from "../functions/api/lib/apply-kind";
+import { findApplyLink, findEmail, decodeHiddenEmails } from "./contact";
 import { checkJob, roleMatches } from "../src/rules";
 import type { Preferences } from "../src/types";
 import { mergePreferences } from "../shared/preferences";
@@ -35,51 +35,6 @@ const clean = (s: string) =>
     .trim();
 
 const EMAIL = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i;
-const BAD_EMAIL = /example\.com|sentry|wixpress|domain\.com|yourdomain|email\.com|@2x|\.png|\.jpg|\.webp/i;
-const BOARD_DOMAIN = /(^|\.)(myjobmag|hotnigerianjobs|jobberman|indeed|linkedin|glassdoor)\.com$/i;
-
-/** The best application email on a listing page.
- *  Never the job board's own address, and it prefers one near apply wording. */
-function findEmail(html: string, pageUrl: string): string | null {
-  let pageHost = "";
-  try {
-    pageHost = new URL(pageUrl).hostname.replace(/^www\./, "");
-  } catch {
-    // No usable page URL.
-  }
-  const decoded = html.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ");
-  const mailto = [...html.matchAll(/mailto:([^"'?>\s]+)/gi)].map((m) => decodeURIComponent(m[1]));
-  const plain = [...decoded.matchAll(new RegExp(EMAIL.source, "gi"))].map((m) => m[0]);
-  const candidates = [...new Set([...mailto, ...plain].map((e) => e.trim().toLowerCase()))].filter((e) => !BAD_EMAIL.test(e));
-  const usable = candidates.filter((e) => {
-    const domain = e.split("@")[1] ?? "";
-    const ownPage = pageHost && (domain === pageHost || domain.endsWith(`.${pageHost}`) || pageHost.endsWith(`.${domain}`));
-    return !ownPage && !BOARD_DOMAIN.test(domain);
-  });
-  const score = (e: string) => {
-    const at = decoded.toLowerCase().indexOf(e);
-    const near = at < 0 ? "" : decoded.slice(Math.max(0, at - 200), at + 200).toLowerCase();
-    return (/send|submit|apply|application|resume|curriculum|\bcv\b|forward/.test(near) ? 2 : 0) + (/career|recruit|hr@|jobs@|talent/.test(e) ? 1 : 0);
-  };
-  return usable.sort((a, b) => score(b) - score(a))[0] ?? null;
-}
-
-/** A likely application or careers link on a listing page. */
-function findApplyLink(html: string, base: string): string | null {
-  const hrefs = [...html.matchAll(/href=["']([^"']+)["']/gi)].map((m) => m[1].replace(/&amp;/g, "&"));
-  for (const href of hrefs) {
-    if (!/(apply|career|vacanc|recruit|application|form)/i.test(href)) continue;
-    if (/facebook|twitter|linkedin|instagram|whatsapp|t\.me|mailto|javascript:/i.test(href)) continue;
-    try {
-      const url = new URL(href, base).toString();
-      if (classifyApplyLink({ url }).key === "board") continue;
-      return url;
-    } catch {
-      // Ignore malformed links.
-    }
-  }
-  return null;
-}
 
 /** Same advert from two sources collapses to one row. */
 export function fingerprint(job: SourceJob): string {
@@ -263,56 +218,92 @@ export async function runScanForUser(userId: string): Promise<void> {
       return { prefs, summary };
     });
 
-    // The feeds often omit the email or apply link that is on the listing page itself.
-    // Only open pages on the Nigerian boards. Indeed and Jobberman are never fetched.
-    const toEnrich = await withUser(async (db) => {
+    // The feeds often omit the email or apply link that is on the listing page
+    // itself, so every stored job gets its page read once. A marker keeps a
+    // page that has nothing on it from blocking the jobs behind it forever.
+    // Indeed, Jobberman, LinkedIn and Glassdoor pages are never fetched.
+    const BLOCKED_PAGE = /(^|\.)(indeed|jobberman|linkedin|glassdoor)\.[a-z.]+$/i;
+    const contactLimit = Math.max(1, Number(process.env.CONTACT_CHECK_LIMIT ?? 200));
+    const toCheck = await withUser(async (db) => {
       const rows = await db.query(
         `select id, source_url from jobs
-         where user_id = $1 and apply_email is null and status in ('new', 'review')
-           and source in ('HotNigerianJobs', 'MyJobMag') and source_url like 'http%'
-         order by found_at limit 15`,
-        [userId],
+         where user_id = $1 and apply_email is null and source_url like 'http%'
+           and contact_checked_at is null and contact_attempts < 3
+         order by (status in ('new', 'review', 'shortlisted')) desc, found_at asc
+         limit $2`,
+        [userId, contactLimit],
       );
       return rows.rows as { id: string; source_url: string }[];
     });
     let enriched = 0;
-    for (const row of toEnrich) {
+    let pagesRead = 0;
+    for (const row of toCheck) {
+      let reachable = false;
+      let host = "";
       try {
-        const res = await fetch(row.source_url, {
-          headers: { "user-agent": "JobScout/0.1 (+personal job search)" },
-          signal: AbortSignal.timeout(20_000),
-        });
-        if (!res.ok) continue;
-        const html = await res.text();
-        const email = findEmail(html, row.source_url);
-        const link = email ? null : findApplyLink(html, row.source_url);
-        if (email) {
-          await withUser(async (db) => {
-            await db.query(
-              `update jobs set apply_email = $2, apply_method = 'email',
-                 description = description || $3, updated_at = now()
-               where id = $1 and user_id = $4`,
-              [row.id, email, `\n\nApplication contact from the listing page: ${email}`, userId],
-            );
-            await db.query(
-              `update applications set email_to = $2, updated_at = now()
-               where job_id = $1 and user_id = $3 and email_to is null`,
-              [row.id, email, userId],
-            );
-          });
-          enriched++;
-        } else if (link) {
-          await withUser((db) =>
-            db.query("update jobs set apply_url = $2, apply_method = 'form', updated_at = now() where id = $1 and user_id = $3", [row.id, link, userId]),
-          );
-        }
-      } catch (error) {
-        console.warn(`[warn] could not read ${row.source_url}: ${String(error)}`);
+        host = new URL(row.source_url).hostname;
+      } catch {
+        // A malformed URL is marked checked below and skipped.
       }
+      if (host && !BLOCKED_PAGE.test(host)) {
+        try {
+          const res = await fetch(row.source_url, {
+            headers: { "user-agent": "JobScout/0.1 (+personal job search)" },
+            signal: AbortSignal.timeout(20_000),
+          });
+          if (res.ok) {
+            reachable = true;
+            pagesRead++;
+            const html = decodeHiddenEmails(await res.text());
+            const email = findEmail(html, row.source_url);
+            const link = email ? null : findApplyLink(html, row.source_url);
+            if (email) {
+              await withUser(async (db) => {
+                await db.query(
+                  `update jobs set apply_email = $2, apply_method = 'email',
+                     description = description || $3, updated_at = now()
+                   where id = $1 and user_id = $4`,
+                  [row.id, email, `\n\nApplication contact from the listing page: ${email}`, userId],
+                );
+                await db.query(
+                  `update applications set email_to = $2, updated_at = now()
+                   where job_id = $1 and user_id = $3 and email_to is null`,
+                  [row.id, email, userId],
+                );
+              });
+              enriched++;
+            } else if (link) {
+              await withUser((db) =>
+                db.query("update jobs set apply_url = $2, apply_method = 'form', updated_at = now() where id = $1 and user_id = $3", [
+                  row.id,
+                  link,
+                  userId,
+                ]),
+              );
+            }
+          } else {
+            reachable = true; // The page answered, so do not hammer it again.
+          }
+        } catch (error) {
+          console.warn(`[warn] could not read ${row.source_url}: ${String(error)}`);
+        }
+      } else {
+        reachable = true; // Never fetched by design.
+      }
+      await withUser((db) =>
+        db.query(
+          `update jobs set contact_attempts = contact_attempts + 1,
+             contact_checked_at = case when $2::boolean or contact_attempts + 1 >= 3 then now() else contact_checked_at end
+           where id = $1 and user_id = $3`,
+          [row.id, reachable, userId],
+        ),
+      );
       await sleep(600);
     }
-    if (toEnrich.length) {
-      await withUser((db) => log(db, "info", `Read ${toEnrich.length} listing pages and found ${enriched} application emails.`));
+    if (toCheck.length) {
+      await withUser((db) =>
+        log(db, "info", `Read ${pagesRead} of ${toCheck.length} listing pages and found ${enriched} application emails.`),
+      );
     }
 
     if (!geminiConfigured()) {

@@ -1304,6 +1304,9 @@ app.post("/api/applications/:applicationId/send", async (c) => {
   if (risky.test(`${loaded.email_subject ?? ""} ${loaded.email_body ?? ""} ${loaded.cover_letter ?? ""}`)) {
     return c.json({ error: "This draft mentions pay or a delayed start. Prepare the application again first." }, 400);
   }
+  if (!loaded.email_subject?.trim() || !loaded.email_body?.trim()) {
+    return c.json({ error: "This application was prepared without an email. Prepare it again first." }, 400);
+  }
 
   const to = loaded.test_mode ? (loaded.test_email ?? loaded.prefs.email) : loaded.email_to;
   if (!to) return c.json({ error: "No employer email address was found in this listing." }, 400);

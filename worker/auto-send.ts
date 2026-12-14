@@ -91,6 +91,17 @@ export async function runAutoSendForUser(userId: string): Promise<{ sent: number
         );
         continue;
       }
+      if (!row.email_subject?.trim() || !row.email_body?.trim()) {
+        failed++;
+        await withUser((db) =>
+          db.query("update applications set error = $3, updated_at = now() where id = $1 and user_id = $2", [
+            row.id,
+            userId,
+            "This draft has no email text. Prepare it again.",
+          ]),
+        );
+        continue;
+      }
       const to = gate.settings.test_mode ? (gate.settings.test_email ?? gate.prefs.email) : row.email_to;
       const boardAddress = /@(myjobmag|hotnigerianjobs|jobberman|indeed|linkedin|glassdoor)\.com$/i.test(String(to ?? ""));
       const validAddress = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(to ?? ""));
