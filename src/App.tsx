@@ -15,7 +15,7 @@ type Tab = (typeof TABS)[number] | "Admin";
 const APP_STATUSES = ["draft", "approved", "sending", "sent", "replied", "interview", "offer", "rejected", "skipped"] as const;
 
 const PAGE_HINTS: Record<Tab, string> = {
-  Home: "What the scout hunts for.",
+  Home: "",
   Jobs: "Matches, questions and form tasks.",
   Settings: "Your profile, sources and sending.",
   Applications: "Prepared, approved and sent.",
@@ -23,7 +23,7 @@ const PAGE_HINTS: Record<Tab, string> = {
 };
 
 const ICONS = {
-  Home: "M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm5 12 4.5 4.5",
+  Home: "M4 11 12 4l8 7M6 10v10h4v-6h4v6h4V10",
   Jobs: "M4 8h16v12H4zM9 8V5h6v3M4 13h16",
   Settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6",
   Search: "M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm5 12 4.5 4.5",
@@ -567,14 +567,25 @@ function Scout() {
   }, []);
 
   useEffect(() => {
+    let alive = true;
     const client = authClient as unknown as {
-      listAccounts?: () => Promise<{ data?: { providerId?: string }[] | null }>;
+      getUserIdentities?: () => Promise<{ data?: { identities?: { provider?: string }[] } | null; error?: unknown }>;
     };
-    const call = client.listAccounts?.();
-    if (!call) return;
-    call
-      .then((res) => setGoogleLinked(Boolean(res.data?.some((account) => account.providerId === "google"))))
-      .catch(() => setGoogleLinked(null));
+    const call = client.getUserIdentities?.();
+    if (!call) {
+      setGoogleLinked(false);
+      return;
+    }
+    Promise.resolve(call)
+      .then((res) => {
+        if (alive) setGoogleLinked(Boolean(res.data?.identities?.some((identity) => identity.provider === "google")));
+      })
+      .catch(() => {
+        if (alive) setGoogleLinked(false);
+      });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const linkGoogle = async () => {
@@ -582,14 +593,25 @@ function Scout() {
     setLinkMessage("");
     try {
       const client = authClient as unknown as {
-        linkSocial?: (input: { provider: string; callbackURL: string }) => Promise<{ error?: { message?: string } | null }>;
+        linkIdentity?: (input: { provider: string; options?: { redirectTo?: string } }) => Promise<{
+          data?: { url?: string | null } | null;
+          error?: { message?: string } | null;
+        }>;
       };
-      if (!client.linkSocial) {
+      if (!client.linkIdentity) {
         setLinkMessage("This build cannot link accounts yet.");
         return;
       }
-      const { error } = await client.linkSocial({ provider: "google", callbackURL: window.location.origin });
-      if (error) setLinkMessage(error.message || "Google could not be linked.");
+      const { data, error } = await client.linkIdentity({ provider: "google", options: { redirectTo: window.location.origin } });
+      if (error) {
+        setLinkMessage(error.message || "Google could not be linked.");
+        return;
+      }
+      if (data?.url) {
+        window.location.href = data.url;
+        return;
+      }
+      setLinkMessage("Google could not be opened.");
     } catch (e) {
       setLinkMessage(e instanceof Error ? e.message : "Google could not be linked.");
     } finally {
@@ -1239,7 +1261,7 @@ function Scout() {
       <main key={tab}>
         <div className="page-head">
           <h1>{tab}</h1>
-          <p className="hint">{PAGE_HINTS[tab]}</p>
+          {PAGE_HINTS[tab] && <p className="hint">{PAGE_HINTS[tab]}</p>}
         </div>
         {tab === "Admin" && <Admin />}
         {tab === "Jobs" && (

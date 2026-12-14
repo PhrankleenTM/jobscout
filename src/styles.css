@@ -104,7 +104,7 @@ button:disabled { opacity:.55; cursor:default }
 .welcome h1 { font:700 26px/1.2 var(--display); letter-spacing:-.02em }
 .welcome h1 em { color:var(--accent); font-style:normal }
 .welcome .hint { color:var(--hero-muted); max-width:52ch }
-.welcome-kicker { text-transform:uppercase; letter-spacing:.08em; font-size:11px; font-weight:700; color:var(--accent) }
+.welcome-kicker { text-transform:uppercase; letter-spacing:.05em; font-size:15px; font-weight:700; color:var(--accent) }
 .welcome .actions button:not(.primary) { background:transparent; border:1px solid var(--line); color:var(--hero-fg) }
 .welcome-stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px }
 .stat {
@@ -203,6 +203,10 @@ input:not([type="checkbox"]):not([type="range"]), textarea, select {
   padding:8px 10px; transition:border-color .15s;
 }
 input:not([type="checkbox"]):not([type="range"]):focus, textarea:focus, select:focus { outline:0; border-color:var(--accent); box-shadow:0 0 0 3px var(--soft) }
+/* 16px stops iOS from zooming in when a field is focused */
+@media (max-width: 640px) {
+  input:not([type="checkbox"]):not([type="range"]), textarea, select { font-size:16px }
+}
 textarea { resize:vertical }
 .add { display:flex; gap:6px }
 .add button { background:var(--soft); color:var(--accent); border:1px solid transparent; border-radius:8px; padding:0 14px; font-weight:600 }
