@@ -297,6 +297,9 @@ function Scout() {
   const [emailMessage, setEmailMessage] = useState("");
   const [jobNotes, setJobNotes] = useState<Record<string, { kind: "email" | "cv" | "error" | "ok"; message: string }>>({});
   const [openJob, setOpenJob] = useState<string | null>(null);
+  const [googleLinked, setGoogleLinked] = useState<boolean | null>(null);
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [linkMessage, setLinkMessage] = useState("");
   const [smtp, setSmtp] = useState({ host: "", port: "587", username: "", password: "", fromEmail: "", fromName: "" });
   const [adminUser, setAdminUser] = useState(false);
   const [adminOnly, setAdminOnly] = useState(false);
@@ -561,6 +564,37 @@ function Scout() {
       alive = false;
     };
   }, []);
+
+  useEffect(() => {
+    const client = authClient as unknown as {
+      listAccounts?: () => Promise<{ data?: { providerId?: string }[] | null }>;
+    };
+    const call = client.listAccounts?.();
+    if (!call) return;
+    call
+      .then((res) => setGoogleLinked(Boolean(res.data?.some((account) => account.providerId === "google"))))
+      .catch(() => setGoogleLinked(null));
+  }, []);
+
+  const linkGoogle = async () => {
+    setLinkBusy(true);
+    setLinkMessage("");
+    try {
+      const client = authClient as unknown as {
+        linkSocial?: (input: { provider: string; callbackURL: string }) => Promise<{ error?: { message?: string } | null }>;
+      };
+      if (!client.linkSocial) {
+        setLinkMessage("This build cannot link accounts yet.");
+        return;
+      }
+      const { error } = await client.linkSocial({ provider: "google", callbackURL: window.location.origin });
+      if (error) setLinkMessage(error.message || "Google could not be linked.");
+    } catch (e) {
+      setLinkMessage(e instanceof Error ? e.message : "Google could not be linked.");
+    } finally {
+      setLinkBusy(false);
+    }
+  };
 
   const connectGmail = async () => {
     setEmailBusy(true);
@@ -1661,6 +1695,21 @@ function Scout() {
                 </>
               )}
               {telegramError && <p className="error" role="alert">{telegramError}</p>}
+            </Card>
+            <Card icon="link" title="Sign-in methods" sub="Use Google or your password for this same account.">
+              {googleLinked === null ? (
+                <p className="hint">Checking what is linked...</p>
+              ) : googleLinked ? (
+                <p className="ok">Google is linked. You can sign in with Google or your password.</p>
+              ) : (
+                <>
+                  <p className="hint">Link Google once. After that either method opens this account.</p>
+                  <button type="button" onClick={() => void linkGoogle()} disabled={linkBusy}>
+                    {linkBusy ? "Opening Google..." : "Link Google sign-in"}
+                  </button>
+                </>
+              )}
+              {linkMessage && <p className="error" role="alert">{linkMessage}</p>}
             </Card>
             <Card
               icon="Applying"

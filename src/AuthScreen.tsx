@@ -20,7 +20,7 @@ function returnedAuthError(): string {
   console.warn("Auth returned:", raw);
   const text = raw.toLowerCase();
   if (text.includes("account_not_linked")) {
-    return "This email already has an account with a different sign-in method. Sign in the way you did when you created it.";
+    return "This email already has an account. Sign in with your password, then link Google under Settings, Sign-in methods.";
   }
   if (text.includes("access_denied")) return "Google sign-in was cancelled.";
   if (text.includes("redirect_uri_mismatch")) return "Google sign-in is not set up correctly yet.";
