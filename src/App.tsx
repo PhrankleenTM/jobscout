@@ -7,7 +7,7 @@ import Loader from "./Loader";
 import BrandMark from "./BrandMark";
 import { api, EMPTY_PREFS, type ApplicationSummary, type ApplyTask, type Billing, type Channel, type EmailSender, type FoundJob, type Integration, type OnboardingState, type Question, type ScanStatus, type Settings, type SourceInfo, type XAccount } from "./api";
 import { classifyApplyLink, type ApplyKind } from "../functions/api/lib/apply-kind";
-import { authClient } from "./auth";
+import { authClient, authBaseUrl } from "./auth";
 import { checkJob, lagosDate, MAX_AGE_DAYS } from "./rules";
 import { REJECT_REASONS, type Feedback, type Job, type Preferences } from "./types";
 
@@ -599,17 +599,12 @@ function Scout() {
 
   useEffect(() => {
     let alive = true;
-    const client = authClient as unknown as {
-      getUserIdentities?: () => Promise<{ data?: { identities?: { provider?: string }[] } | null; error?: unknown }>;
-    };
-    const call = client.getUserIdentities?.();
-    if (!call) {
-      setGoogleLinked(false);
-      return;
-    }
-    Promise.resolve(call)
-      .then((res) => {
-        if (alive) setGoogleLinked(Boolean(res.data?.identities?.some((identity) => identity.provider === "google")));
+    fetch(`${authBaseUrl}/list-accounts`, { credentials: "include", headers: { accept: "application/json" } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!alive) return;
+        const list = Array.isArray(data) ? data : Array.isArray(data?.accounts) ? data.accounts : [];
+        setGoogleLinked(list.some((account: { providerId?: string }) => account.providerId === "google"));
       })
       .catch(() => {
         if (alive) setGoogleLinked(false);
@@ -623,29 +618,27 @@ function Scout() {
     setLinkBusy(true);
     setLinkMessage("");
     try {
-      const client = authClient as unknown as {
-        linkIdentity?: (input: { provider: string; options?: { redirectTo?: string } }) => Promise<{
-          data?: { url?: string | null } | null;
-          error?: { message?: string } | null;
-        }>;
-      };
-      if (!client.linkIdentity) {
-        setLinkMessage("This build cannot link accounts yet.");
-        return;
-      }
-      const { data, error } = await client.linkIdentity({
-        provider: "google",
-        options: { redirectTo: `${window.location.origin}/?linked=google` },
+      const res = await fetch(`${authBaseUrl}/link-social`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({
+          provider: "google",
+          callbackURL: `${window.location.origin}/?linked=google`,
+          errorCallbackURL: `${window.location.origin}/?error=linking-failed`,
+        }),
       });
-      if (error) {
-        setLinkMessage(error.message || "Google could not be linked.");
+      const data = (await res.json().catch(() => ({}))) as { url?: string; redirect?: boolean; message?: string };
+      if (!res.ok) {
+        console.warn("link-social failed", res.status, data);
+        setLinkMessage(res.status === 401 ? "Your session expired. Sign in again." : "Google could not be linked. Try again.");
         return;
       }
-      if (data?.url) {
+      if (data.url) {
         window.location.href = data.url;
         return;
       }
-      setLinkMessage("Google could not be opened.");
+      setLinkMessage("Google could not be opened. Try again.");
     } catch (e) {
       setLinkMessage(e instanceof Error ? e.message : "Google could not be linked.");
     } finally {
