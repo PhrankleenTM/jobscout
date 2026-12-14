@@ -885,6 +885,9 @@ app.post("/api/applications/prepare", async (c) => {
     return { job: job.rows[0] ?? null, prefs: prefs.rows[0]?.data ?? null };
   });
   if (!loaded.job || !loaded.prefs) return c.json({ error: "That job was not found" }, 404);
+  if (!String(loaded.prefs.baseCv ?? "").trim()) {
+    return c.json({ error: "Upload your CV in Settings first." }, 400);
+  }
 
   if (loaded.job.posted_at) {
     const posted = day(loaded.job.posted_at);

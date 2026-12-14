@@ -268,6 +268,8 @@ pre {
   display:flex; flex-direction:column; gap:10px;
 }
 .prompt p { color:var(--fg); font-size:13px }
+.prompt-error { border-color:var(--danger); background:var(--danger-soft) }
+.prompt-ok { border-color:var(--good); background:var(--good-soft) }
 
 /* Open questions from forms */
 .question { display:flex; flex-direction:column; gap:6px }
@@ -408,6 +410,23 @@ pre {
 .job-row .verdict.new { background:var(--good-soft); color:var(--good) }
 .job-row > button { flex:none; border-radius:6px; padding:5px 10px; font-size:12.5px }
 .job-row > button:hover:not(:disabled) { border-color:var(--accent); color:var(--accent); background:var(--soft) }
+
+/* One job opens at a time, so a long list stays short */
+.job-main { flex:1; min-width:0 }
+.job-summary {
+  display:flex; align-items:flex-start; justify-content:space-between; gap:10px;
+  width:100%; text-align:left; background:none; border:0; padding:0; color:inherit;
+}
+.job-summary:hover b { color:var(--accent) }
+.job-summary-text { display:flex; flex-direction:column; gap:2px; min-width:0 }
+.job-summary .hint { margin:0 }
+.chev {
+  flex:none; width:24px; height:24px; border-radius:50%; border:1px solid var(--line);
+  display:grid; place-items:center; color:var(--muted); font-weight:700; font-size:15px; line-height:1;
+}
+.job-row.open .chev { background:var(--soft); border-color:var(--accent); color:var(--accent) }
+.job-details { margin-top:10px; padding-top:10px; border-top:1px solid var(--line) }
+.job-details[hidden] { display:none }
 
 /* Bring back button in Not for me */
 .restore {

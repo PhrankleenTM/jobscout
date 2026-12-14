@@ -295,7 +295,8 @@ function Scout() {
   const [emailSender, setEmailSender] = useState<EmailSender | null>(null);
   const [emailBusy, setEmailBusy] = useState(false);
   const [emailMessage, setEmailMessage] = useState("");
-  const [emailPrompt, setEmailPrompt] = useState("");
+  const [jobNotes, setJobNotes] = useState<Record<string, { kind: "email" | "cv" | "error" | "ok"; message: string }>>({});
+  const [openJob, setOpenJob] = useState<string | null>(null);
   const [smtp, setSmtp] = useState({ host: "", port: "587", username: "", password: "", fromEmail: "", fromName: "" });
   const [adminUser, setAdminUser] = useState(false);
   const [adminOnly, setAdminOnly] = useState(false);
@@ -306,6 +307,7 @@ function Scout() {
   const [appsError, setAppsError] = useState("");
   const [sending, setSending] = useState<string[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [settingsError, setSettingsError] = useState("");
   const [tasks, setTasks] = useState<ApplyTask[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
@@ -774,13 +776,18 @@ function Scout() {
       return true;
     } catch {
       setJobs(before);
-      setJobsError("Your feedback could not be saved. Try again.");
+      noteJob(job.id, "error", "Your feedback could not be saved. Try again.");
       return false;
     }
   };
 
   const prepareJob = async (job: FoundJob) => {
     if (preparing.includes(job.id)) return;
+    if (!String(prefs?.baseCv ?? "").trim()) {
+      noteJob(job.id, "cv", "Upload your base CV before preparing an application.");
+      return;
+    }
+    clearJobNote(job.id);
     setPreparing((all) => [...all, job.id]);
     setJobsError("");
     try {
@@ -801,20 +808,55 @@ function Scout() {
             : j,
         ),
       );
-      if (!truth.supported) setJobsError("Drafted, but the truth check found things to fix before sending. See the notes under the job.");
+      if (!truth.supported) noteJob(job.id, "error", "Drafted, but the truth check found things to fix before sending. See the notes under the job.");
     } catch (e) {
-      setJobsError(e instanceof Error ? e.message : "The application could not be prepared.");
+      const message = e instanceof Error ? e.message : "The application could not be prepared.";
+      if (/upload your cv/i.test(message)) {
+        noteJob(job.id, "cv", message);
+      } else {
+        noteJob(job.id, "error", message);
+      }
     } finally {
       setPreparing((all) => all.filter((id) => id !== job.id));
     }
   };
 
-  const openCv = async (fileId: string) => {
+  const clearJobNote = (jobId: string) =>
+    setJobNotes((all) => {
+      const next = { ...all };
+      delete next[jobId];
+      return next;
+    });
+
+  const noteJob = (jobId: string, kind: "email" | "cv" | "error" | "ok", message: string) =>
+    setJobNotes((all) => ({ ...all, [jobId]: { kind, message } }));
+
+  /** Feedback for one job, shown inside that job's own row. */
+  const renderJobNote = (job: FoundJob) => {
+    const note = jobNotes[job.id];
+    if (!note) return null;
+    return (
+      <div className={`prompt ${note.kind === "error" ? "prompt-error" : note.kind === "ok" ? "prompt-ok" : ""}`} role="alert">
+        <p>{note.message}</p>
+        <div className="two actions">
+          {(note.kind === "email" || note.kind === "cv") && (
+            <button type="button" className="primary" onClick={() => { setTab("Settings"); clearJobNote(job.id); }}>
+              {note.kind === "email" ? "Connect email" : "Upload CV"}
+            </button>
+          )}
+          <button type="button" onClick={() => clearJobNote(job.id)}>{note.kind === "error" ? "Dismiss" : "Not now"}</button>
+        </div>
+      </div>
+    );
+  };
+
+  const openCv = async (job: FoundJob) => {
+    if (!job.cv_file_id) return;
     try {
-      const { url } = await api.cvUrl(fileId);
+      const { url } = await api.cvUrl(job.cv_file_id);
       window.open(url, "_blank", "noopener");
     } catch (e) {
-      setJobsError(e instanceof Error ? e.message : "The CV could not be opened.");
+      noteJob(job.id, "error", e instanceof Error ? e.message : "The CV could not be opened.");
     }
   };
 
@@ -892,6 +934,7 @@ function Scout() {
 
   const updateSetting = async (patch: Partial<Pick<Settings, "paused" | "test_mode" | "test_email" | "auto_send_enabled">>) => {
     if (!settings) return;
+    setSettingsError("");
     const before = settings;
     setSettings({ ...settings, ...patch });
     try {
@@ -899,7 +942,7 @@ function Scout() {
       setSettings(result.settings);
     } catch {
       setSettings(before);
-      setJobsError("That setting could not be saved.");
+      setSettingsError("That setting could not be saved.");
     }
   };
 
@@ -910,7 +953,7 @@ function Scout() {
       setJobs((all) => all.filter((j) => j.application_id !== job.application_id));
       await refreshApps();
     } catch (e) {
-      setJobsError(e instanceof Error ? e.message : "That could not be marked as applied.");
+      noteJob(job.id, "error", e instanceof Error ? e.message : "That could not be marked as applied.");
     }
   };
 
@@ -922,7 +965,7 @@ function Scout() {
       setJobs(found.jobs);
       await refreshApps();
     } catch (e) {
-      setJobsError(e instanceof Error ? e.message : "That application could not be reset.");
+      noteJob(job.id, "error", e instanceof Error ? e.message : "That application could not be reset.");
     }
   };
 
@@ -933,7 +976,7 @@ function Scout() {
       const found = await api.jobs();
       setJobs(found.jobs);
     } catch (e) {
-      setJobsError(e instanceof Error ? e.message : "That job could not be moved back to review.");
+      noteJob(job.id, "error", e instanceof Error ? e.message : "That job could not be moved back to review.");
     }
   };
 
@@ -944,7 +987,7 @@ function Scout() {
       const found = await api.jobs();
       setJobs(found.jobs);
     } catch (e) {
-      setJobsError(e instanceof Error ? e.message : "That job could not be brought back.");
+      noteJob(job.id, "error", e instanceof Error ? e.message : "That job could not be brought back.");
     }
   };
 
@@ -1046,13 +1089,16 @@ function Scout() {
     try {
       const result = await api.sendApplication(applicationId);
       setJobs((all) => all.filter((j) => j.application_id !== applicationId));
-      setJobsError(`Sent to ${result.to}${result.testMode ? " (test mode, not the employer)" : ""}.`);
-      setEmailPrompt("");
+      clearJobNote(job.id);
+      if (result.testMode) setJobsError(`Test email sent to ${result.to}, not the employer.`);
       await refreshApps();
     } catch (e) {
       const message = e instanceof Error ? e.message : "The email could not be sent.";
-      setJobsError(message);
-      if (/connect your email/i.test(message)) setEmailPrompt(message);
+      if (/connect your email/i.test(message)) {
+        noteJob(job.id, "email", message);
+      } else {
+        noteJob(job.id, "error", message);
+      }
       await refreshApps();
     } finally {
       setSending((all) => all.filter((id) => id !== applicationId));
@@ -1238,17 +1284,6 @@ function Scout() {
                 ))}
               </div>
               {jobsError && <p className="error" role="alert">{jobsError}</p>}
-              {emailPrompt && (
-                <div className="prompt" role="alert">
-                  <p>{emailPrompt}</p>
-                  <div className="two actions">
-                    <button type="button" className="primary" onClick={() => { setTab("Settings"); setEmailPrompt(""); }}>
-                      Connect email
-                    </button>
-                    <button type="button" onClick={() => setEmailPrompt("")}>Not now</button>
-                  </div>
-                </div>
-              )}
               {jobs.length === 0 ? (
                 <div className="empty">
                   <b>Nothing left to review</b>
@@ -1260,16 +1295,28 @@ function Scout() {
                 <p className="hint">No open jobs in that group.</p>
               ) : null}
               {shownJobs.map((job) => (
-                <article className="job-row" key={job.id}>
-                  <div>
-                    <div className="row">
-                      <b>{job.title}</b>
-                      {Date.now() - Date.parse(job.found_at) < 86_400_000 && <span className="badge-new">New</span>}
-                      {job.score !== null && <span className={`score ${job.status}`}>{job.score}</span>}
-                    </div>
-                    <p className="hint">
-                      {[job.company, job.location, job.work_mode, job.posted_at, job.monthly_salary ? `₦${job.monthly_salary.toLocaleString("en-NG")}/month` : null].filter(Boolean).join(" · ")}
-                    </p>
+                <article className={`job-row ${openJob === job.id ? "open" : ""}`} key={job.id}>
+                  <div className="job-main">
+                    <button
+                      type="button"
+                      className="job-summary"
+                      aria-expanded={openJob === job.id}
+                      aria-controls={`job-${job.id}`}
+                      onClick={() => setOpenJob(openJob === job.id ? null : job.id)}
+                    >
+                      <span className="job-summary-text">
+                        <span className="row">
+                          <b>{job.title}</b>
+                          {Date.now() - Date.parse(job.found_at) < 86_400_000 && <span className="badge-new">New</span>}
+                          {job.score !== null && <span className={`score ${job.status}`}>{job.score}</span>}
+                        </span>
+                        <span className="hint">
+                          {[job.company, job.location, job.work_mode, job.posted_at, job.monthly_salary ? `₦${job.monthly_salary.toLocaleString("en-NG")}/month` : null].filter(Boolean).join(" · ")}
+                        </span>
+                      </span>
+                      <span className="chev" aria-hidden="true">{openJob === job.id ? "−" : "+"}</span>
+                    </button>
+                    <div className="job-details" id={`job-${job.id}`} hidden={openJob !== job.id}>
                     {aiReasons(job.score_reasons).length > 0 && (
                       <ul className="reasons">
                         {aiReasons(job.score_reasons).map((reason) => <li key={reason}>{reason}</li>)}
@@ -1314,7 +1361,7 @@ function Scout() {
                             {preparing.includes(job.id) ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Preparing...</span> : job.application_id ? "Prepare again" : "Prepare application"}
                           </button>
                           {job.cv_file_id && (
-                            <button type="button" onClick={() => openCv(job.cv_file_id as string)}>Download CV</button>
+                            <button type="button" onClick={() => openCv(job)}>Download CV</button>
                           )}
                         </div>
                       ) : (
@@ -1326,7 +1373,7 @@ function Scout() {
                             </button>
                             <a className="button" href={job.apply_url ?? job.source_url} target="_blank" rel="noreferrer">Apply manually</a>
                             {job.cv_file_id && (
-                              <button type="button" onClick={() => openCv(job.cv_file_id as string)}>Download CV</button>
+                              <button type="button" onClick={() => openCv(job)}>Download CV</button>
                             )}
                             {job.application_id && (
                               <button type="button" onClick={() => markApplied(job)}>Mark as applied</button>
@@ -1390,6 +1437,8 @@ function Scout() {
                         )}
                       </div>
                     )}
+                      {jobNotes[job.id] && renderJobNote(job)}
+                    </div>
                   </div>
                   <a href={job.source_url} target="_blank" rel="noreferrer">Open</a>
                 </article>
@@ -1406,6 +1455,7 @@ function Scout() {
                       <b>{job.title}</b>
                       <p className="hint">{[job.company, job.location, job.posted_at].filter(Boolean).join(" · ")}</p>
                       <Tips title="Why it was skipped" items={(job.reject_reasons.length ? job.reject_reasons : ["The rules rejected it."]).map(friendlyReason)} />
+                      {renderJobNote(job)}
                     </div>
                     <button type="button" onClick={() => overrideJob(job)}>Override</button>
                   </article>
@@ -1423,6 +1473,7 @@ function Scout() {
                       <b>{job.title}</b>
                       <p className="hint">{[job.company, job.location, job.posted_at].filter(Boolean).join(" · ")}</p>
                       {(job.feedback_reasons ?? []).length > 0 && <p className="verdict">{(job.feedback_reasons ?? []).join(", ")}</p>}
+                      {renderJobNote(job)}
                     </div>
                     <button type="button" className="restore" onClick={() => bringBack(job)}>Bring back</button>
                   </article>
@@ -1768,6 +1819,7 @@ function Scout() {
                     : "On: sends only jobs that pass every check"}
                 </small>
               </Toggle>
+              {settingsError && <p className="error" role="alert">{settingsError}</p>}
             </Card>
           </>
         )}
