@@ -8,7 +8,7 @@ import { attachDatabasePool } from "@neon/functions";
 import { answerKey } from "./lib/answers";
 import { paystackEventId, verifyPaystackSignature, type PaystackEvent } from "./lib/paystack";
 import { cvFileName, renderCv } from "./lib/pdf";
-import { loadGmail, loadSmtp, sendForUser } from "./lib/email";
+import { loadGmail, loadSmtp, sendForUser, NoEmailSenderError } from "./lib/email";
 import { verifySmtp, type SmtpConfig } from "./lib/smtp";
 import { encryptionKey, sealSecret } from "./lib/secrets";
 import { answerCallback, editTelegram, sendTelegramTo } from "./lib/telegram";
@@ -1482,6 +1482,11 @@ app.post("/api/applications/:applicationId/send", async (c) => {
     }
   }
 
+  const [gmailSender, smtpSender] = await Promise.all([loadGmail(pool, id), loadSmtp(pool, id)]);
+  if (!gmailSender && !smtpSender) {
+    return c.json({ error: "Connect your email or SMTP in Settings before sending applications.", needsEmail: true }, 400);
+  }
+
   const claimed = await withUser(id, async (db) => {
     const row = await db.query(
       `update applications set status = 'sending', send_key = gen_random_uuid()::text, updated_at = now()
@@ -1527,7 +1532,10 @@ app.post("/api/applications/:applicationId/send", async (c) => {
     return c.json({ ok: true, to, testMode: Boolean(loaded.test_mode), messageId: sent.id });
   } catch (error) {
     console.error("send failed", error);
-    const friendly = "The email could not be sent. Check your email connection, then try again.";
+    const friendly =
+      error instanceof NoEmailSenderError
+        ? error.message
+        : "The email could not be sent. Check your email connection, then try again.";
     await withUser(id, (db) =>
       db.query("update applications set status = 'approved', error = $3, updated_at = now() where id = $1 and user_id = $2", [
         applicationId,
@@ -1535,7 +1543,7 @@ app.post("/api/applications/:applicationId/send", async (c) => {
         friendly,
       ]),
     );
-    return c.json({ error: friendly }, 502);
+    return c.json({ error: friendly, needsEmail: error instanceof NoEmailSenderError }, error instanceof NoEmailSenderError ? 400 : 502);
   }
 });
 

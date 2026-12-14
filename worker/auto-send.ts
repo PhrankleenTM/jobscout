@@ -51,6 +51,11 @@ export async function runAutoSendForUser(userId: string): Promise<{ sent: number
     if (settings.paused) return { stop: "Everything is paused." };
     if (!settings.auto_send_enabled) return { stop: "Auto-send is off." };
     if (settings.approvals_count < 20) return { stop: `Only ${settings.approvals_count} of 20 approvals.` };
+    const sender = await db.query(
+      "select 1 from integrations where user_id = $1 and provider in ('gmail','smtp') and status = 'connected' limit 1",
+      [userId],
+    );
+    if (!sender.rows[0]) return { stop: "Connect your email or SMTP first." };
 
     const sentToday = settings.daily_send_date && String(settings.daily_send_date).slice(0, 10) === today ? settings.daily_send_count : 0;
     const remaining = Math.max(0, prefs.dailyCap - sentToday);
@@ -158,11 +163,12 @@ export async function runAutoSendForUser(userId: string): Promise<{ sent: number
         sent++;
       } catch (error) {
         failed++;
+        console.error("auto-send failed", error);
         await withUser((db) =>
           db.query("update applications set status = 'approved', error = $3, updated_at = now() where id = $1 and user_id = $2", [
             row.id,
             userId,
-            error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+            "The application email could not be sent. Check your email connection.",
           ]),
         );
       }

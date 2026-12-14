@@ -295,6 +295,7 @@ function Scout() {
   const [emailSender, setEmailSender] = useState<EmailSender | null>(null);
   const [emailBusy, setEmailBusy] = useState(false);
   const [emailMessage, setEmailMessage] = useState("");
+  const [emailPrompt, setEmailPrompt] = useState("");
   const [smtp, setSmtp] = useState({ host: "", port: "587", username: "", password: "", fromEmail: "", fromName: "" });
   const [adminUser, setAdminUser] = useState(false);
   const [adminOnly, setAdminOnly] = useState(false);
@@ -1046,9 +1047,12 @@ function Scout() {
       const result = await api.sendApplication(applicationId);
       setJobs((all) => all.filter((j) => j.application_id !== applicationId));
       setJobsError(`Sent to ${result.to}${result.testMode ? " (test mode, not the employer)" : ""}.`);
+      setEmailPrompt("");
       await refreshApps();
     } catch (e) {
-      setJobsError(e instanceof Error ? e.message : "The email could not be sent.");
+      const message = e instanceof Error ? e.message : "The email could not be sent.";
+      setJobsError(message);
+      if (/connect your email/i.test(message)) setEmailPrompt(message);
       await refreshApps();
     } finally {
       setSending((all) => all.filter((id) => id !== applicationId));
@@ -1234,6 +1238,17 @@ function Scout() {
                 ))}
               </div>
               {jobsError && <p className="error" role="alert">{jobsError}</p>}
+              {emailPrompt && (
+                <div className="prompt" role="alert">
+                  <p>{emailPrompt}</p>
+                  <div className="two actions">
+                    <button type="button" className="primary" onClick={() => { setTab("Settings"); setEmailPrompt(""); }}>
+                      Connect email
+                    </button>
+                    <button type="button" onClick={() => setEmailPrompt("")}>Not now</button>
+                  </div>
+                </div>
+              )}
               {jobs.length === 0 ? (
                 <div className="empty">
                   <b>Nothing left to review</b>
@@ -1604,7 +1619,7 @@ function Scout() {
                   ? `Sending from ${emailSender.external_id ?? emailSender.metadata.email ?? "your Gmail"}`
                   : emailSender?.provider === "smtp"
                     ? `Sending from ${emailSender.external_id ?? "your address"}`
-                    : "Applications send from Job Scout, with replies to your address."
+                    : "Connect your email or SMTP to send applications."
               }
             >
               {emailSender?.provider === "gmail" || emailSender?.provider === "smtp" ? (
@@ -1624,20 +1639,15 @@ function Scout() {
               ) : (
                 <>
                   <p className="hint">
-                    Applications send from the Job Scout address, and employer replies come to your inbox. Nothing else to set up.
+                    Send applications from your own address. Sign in with Google once and allow sending. Google may show
+                    an "unverified app" warning until Job Scout is verified. We never see your password.
                   </p>
+                  <button type="button" className="primary" onClick={() => void connectGmail()} disabled={emailBusy}>
+                    {emailBusy ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Opening Google...</span> : "Connect Gmail"}
+                  </button>
                   <details>
-                    <summary>Send from your own email instead (optional)</summary>
-                    <p className="hint">
-                      Sign in with Google once and allow sending. Google may show an "unverified app" warning until
-                      Job Scout is verified. We never see your password.
-                    </p>
-                    <button type="button" onClick={() => void connectGmail()} disabled={emailBusy}>
-                      {emailBusy ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Opening Google...</span> : "Connect Gmail"}
-                    </button>
-                    <details>
-                      <summary>Use another email provider</summary>
-                      <div className="two">
+                    <summary>Use another email provider</summary>
+                    <div className="two">
                       <label className="field" htmlFor="smtp-host">
                         <span className="label">Mail server</span>
                         <input id="smtp-host" placeholder="smtp.gmail.com" value={smtp.host} onChange={(e) => setSmtp((a) => ({ ...a, host: e.target.value }))} />
@@ -1666,7 +1676,6 @@ function Scout() {
                     <button type="button" onClick={() => void connectSmtp()} disabled={emailBusy}>
                       {emailBusy ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Checking the server...</span> : "Connect email"}
                     </button>
-                    </details>
                   </details>
                 </>
               )}
