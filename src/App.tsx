@@ -196,8 +196,17 @@ function Chips<T extends string>({ options, value, onChange }: { options: readon
       {options.map((o) => {
         const on = value.includes(o);
         return (
-          <button type="button" key={o} className="chip" aria-pressed={on} onClick={() => onChange(on ? value.filter((v) => v !== o) : [...value, o])}>
+          <button
+            type="button"
+            key={o}
+            className="chip"
+            aria-pressed={on}
+            aria-label={on ? `${o}, selected. Press to remove.` : o}
+            title={on ? `Remove ${o}` : `Add ${o}`}
+            onClick={() => onChange(on ? value.filter((v) => v !== o) : [...value, o])}
+          >
             {o}
+            {on && <span className="chip-x" aria-hidden="true">×</span>}
           </button>
         );
       })}
@@ -909,6 +918,10 @@ function Scout() {
     return "No application email was found, so this one has to be applied to by hand.";
   };
 
+  const scanJob = scanStatus?.job ?? null;
+  const scanActive = scanning || scanJob?.status === "queued" || scanJob?.status === "running";
+  const scanLabel = scanning ? "Starting..." : scanJob?.status === "running" ? "Scanning..." : scanJob?.status === "queued" ? "Queued..." : "Scan now";
+
   const scanNow = async () => {
     if (scanning) return;
     setScanning(true);
@@ -1120,11 +1133,23 @@ function Scout() {
                     {scanStatus ? scanSummary(scanStatus) : ""}
                   </p>
                 </div>
-                <button className="link scan-now" type="button" onClick={scanNow} disabled={scanning}>
-                  {scanning ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Starting...</span> : "Scan now"}
+                <button className="link scan-now" type="button" onClick={scanNow} disabled={scanActive}>
+                  {scanActive ? <span className="btn-busy" aria-busy="true"><Loader size={13} />{scanLabel}</span> : "Scan now"}
                 </button>
               </div>
-              {scanMessage && <p className="hint">{scanMessage}</p>}
+              {scanActive && (
+                <div className="scan-live" role="status" aria-live="polite">
+                  <Loader size={16} />
+                  <span>
+                    <b>{scanJob?.status === "running" ? "Scan running" : "Scan queued"}</b>
+                    {scanJob?.status === "running"
+                      ? " · reading your sources and checking each job now."
+                      : " · it starts as soon as the worker is free."}
+                  </span>
+                  <span className="scan-dot" aria-hidden="true" />
+                </div>
+              )}
+              {scanMessage && !scanActive && <p className="hint">{scanMessage}</p>}
               <div className="chips">
                 <button type="button" className="chip" aria-pressed={jobFilter === "all"} onClick={() => setJobFilter("all")}>All open ({jobs.length})</button>
                 {JOB_GROUPS.map((group) => (
