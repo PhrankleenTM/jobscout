@@ -27,8 +27,13 @@ export default function AuthScreen() {
     setBusy(true);
     setError("");
     const { error: err } = await authClient.signIn.email({ email, password });
-    setBusy(false);
-    if (err) setError(err.message || "That email and password did not work.");
+    if (err) {
+      setBusy(false);
+      setError(err.message || "That email and password did not work.");
+      return;
+    }
+    // A full reload picks up the new session even if the session hook has not updated yet.
+    window.location.replace("/");
   };
 
   const signUp = async (e: FormEvent) => {
@@ -43,14 +48,13 @@ export default function AuthScreen() {
       });
       if (err) {
         setError(err.message || "That account could not be created.");
+        if (/exist|already/i.test(err.message ?? "")) setMode("signin");
         return;
       }
-      // Sign in straight away. If the account still needs email verification,
-      // the message below tells the user to check their inbox.
-      const { error: signInError } = await authClient.signIn.email({ email, password });
-      if (signInError) {
-        setError(signInError.message || "Check your email to verify the account, then sign in.");
-      }
+      // Signing up may already sign the user in. Try the password too, then
+      // reload either way so the app can read whatever session exists.
+      await authClient.signIn.email({ email, password }).catch(() => null);
+      window.location.replace("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "The account could not be created. Check your connection and try again.");
     } finally {

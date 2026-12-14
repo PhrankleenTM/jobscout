@@ -1624,14 +1624,20 @@ function Scout() {
               ) : (
                 <>
                   <p className="hint">
-                    Send applications from your own address. Sign in with Google once and allow sending. We never see your password.
+                    Applications send from the Job Scout address, and employer replies come to your inbox. Nothing else to set up.
                   </p>
-                  <button type="button" className="primary" onClick={() => void connectGmail()} disabled={emailBusy}>
-                    {emailBusy ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Opening Google...</span> : "Connect Gmail"}
-                  </button>
                   <details>
-                    <summary>Use another email provider</summary>
-                    <div className="two">
+                    <summary>Send from your own email instead (optional)</summary>
+                    <p className="hint">
+                      Sign in with Google once and allow sending. Google may show an "unverified app" warning until
+                      Job Scout is verified. We never see your password.
+                    </p>
+                    <button type="button" onClick={() => void connectGmail()} disabled={emailBusy}>
+                      {emailBusy ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Opening Google...</span> : "Connect Gmail"}
+                    </button>
+                    <details>
+                      <summary>Use another email provider</summary>
+                      <div className="two">
                       <label className="field" htmlFor="smtp-host">
                         <span className="label">Mail server</span>
                         <input id="smtp-host" placeholder="smtp.gmail.com" value={smtp.host} onChange={(e) => setSmtp((a) => ({ ...a, host: e.target.value }))} />
@@ -1660,6 +1666,7 @@ function Scout() {
                     <button type="button" onClick={() => void connectSmtp()} disabled={emailBusy}>
                       {emailBusy ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Checking the server...</span> : "Connect email"}
                     </button>
+                    </details>
                   </details>
                 </>
               )}
