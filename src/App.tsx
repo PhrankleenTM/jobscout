@@ -311,6 +311,7 @@ function Scout() {
   const [sending, setSending] = useState<string[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [settingsError, setSettingsError] = useState("");
+  const [settingsSection, setSettingsSection] = useState<"You" | "Search" | "Connections" | "Account">("You");
   const [tasks, setTasks] = useState<ApplyTask[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
@@ -1519,31 +1520,67 @@ function Scout() {
 
         {tab === "Home" && (
           <>
-
-            <Card icon="target" title="What you want" sub="The scout only hunts for these.">
-              <Field label="Roles"><TagList id="role" placeholder="Add another role" suggestions={["Frontend developer", "Administrative officer", "Customer service", "Data entry", "Operations officer", "Teacher", "Solar technician"]} value={prefs.roles} onChange={(v) => set("roles", v)} /></Field>
-              <Field label="Experience level"><Chips options={["Internship", "Graduate trainee", "Entry level", "Mid level", "Senior"] as const} value={prefs.levels} onChange={(v) => set("levels", v)} /></Field>
-              <Field label="Job type"><Chips options={["Full-time", "Part-time", "Contract", "Internship"] as const} value={prefs.jobTypes} onChange={(v) => set("jobTypes", v)} /></Field>
+            <section className="welcome">
+              <p className="welcome-kicker">Welcome{prefs.fullName ? `, ${prefs.fullName.split(" ")[0]}` : ""}</p>
+              <h1>Your job search, <em>handled</em>.</h1>
+              <p className="hint">
+                It finds openings that fit you, writes the CV and letter, and keeps every application in one place.
+              </p>
+              <div className="two actions">
+                <button type="button" className="primary" onClick={() => setTab("Jobs")}>
+                  {jobs.length ? `Review ${jobs.length} open job${jobs.length === 1 ? "" : "s"}` : "See your jobs"}
+                </button>
+                <button type="button" onClick={() => setTab("Settings")}>Set your preferences</button>
+              </div>
+            </section>
+            <div className="welcome-stats">
+              <button type="button" className="stat" onClick={() => setTab("Jobs")}><b>{jobs.length}</b><span>open jobs</span></button>
+              <button type="button" className="stat" onClick={() => setTab("Applications")}><b>{apps.length}</b><span>applications</span></button>
+              <button type="button" className="stat" onClick={() => setTab("Settings")}><b>{emailSender ? "On" : "Off"}</b><span>sending email</span></button>
+            </div>
+            <Card icon="target" title="How it works" sub="Three steps, then you review.">
+              <ol className="steps">
+                <li><b>Find</b><span>It scans your sources and drops anything that does not fit.</span></li>
+                <li><b>Write</b><span>For each match it drafts a CV and cover letter from your own CV.</span></li>
+                <li><b>Send</b><span>You approve, it sends from your email, and it tracks the reply.</span></li>
+              </ol>
             </Card>
-            <Card icon="pin" title="Where">
-              <Field label="Work mode"><Chips options={["On-site", "Hybrid", "Remote"] as const} value={prefs.workModes} onChange={(v) => set("workModes", v)} /></Field>
-              <Field label="Locations"><TagList id="location" placeholder="Add a city or state" suggestions={["Lagos", "Anambra", "Abuja", "Enugu", "Port Harcourt"]} value={prefs.locations} onChange={(v) => set("locations", v)} /></Field>
-              <Toggle id="relocate" checked={prefs.relocate} onChange={(v) => set("relocate", v)}>I can relocate, so show any location</Toggle>
-            </Card>
-            <Card icon="clock" title="Pay and freshness">
-              {text("minSalary", "Minimum monthly pay (₦)", "No minimum")}
-              <Toggle id="unlisted" checked={prefs.keepUnlistedSalary} onChange={(v) => set("keepUnlistedSalary", v)}>Keep jobs that don't state pay</Toggle>
-              <Slider id="age" label="Posted within" shown={`${prefs.maxAgeDays} days`} min={1} max={MAX_AGE_DAYS} value={prefs.maxAgeDays} onChange={(v) => set("maxAgeDays", v)} />
-            </Card>
-            <Card icon="shield" title="Never show me" sub="Include your current employer so it never gets an application.">
-              <Field label="Companies"><TagList id="company" placeholder="Add a company" value={prefs.blockedCompanies} onChange={(v) => set("blockedCompanies", v)} /></Field>
-              <Field label="Adverts that mention"><TagList id="word" placeholder="Add a word or phrase" value={prefs.blockedWords} onChange={(v) => set("blockedWords", v)} /></Field>
+            <Card icon="clock" title="Right now" sub="A quick look at where things stand.">
+              <p className="hint">{scanStatus ? scanSummary(scanStatus) : "No scan has run yet."}</p>
+              <p className="hint">
+                {questions.length
+                  ? `${questions.length} form question${questions.length === 1 ? "" : "s"} waiting for your answer.`
+                  : "No form questions are waiting."}
+              </p>
+              <div className="two actions">
+                <button type="button" onClick={() => setTab("Jobs")}>Go to jobs</button>
+                <button type="button" onClick={scanNow} disabled={scanActive}>
+                  {scanActive ? <span className="btn-busy" aria-busy="true"><Loader size={13} />{scanLabel}</span> : "Scan now"}
+                </button>
+              </div>
+              {scanMessage && <p className="hint">{scanMessage}</p>}
             </Card>
           </>
         )}
 
         {tab === "Settings" && (
           <>
+            <div className="subtabs" role="tablist" aria-label="Settings sections">
+              {(["You", "Search", "Connections", "Account"] as const).map((section) => (
+                <button
+                  type="button"
+                  key={section}
+                  role="tab"
+                  aria-selected={settingsSection === section}
+                  className="chip"
+                  onClick={() => setSettingsSection(section)}
+                >
+                  {section}
+                </button>
+              ))}
+            </div>
+            {settingsSection === "You" && (
+              <>
             <Card icon="About me" title="Contact">
               {text("fullName", "Full name")}
               <div className="two">
@@ -1587,6 +1624,29 @@ function Scout() {
                 <textarea id="rules" rows={7} value={prefs.writingRules} onChange={(e) => set("writingRules", e.target.value)} />
               </label>
               <Field label="Leave these employers off my CV"><TagList id="hide" placeholder="Add an employer" value={prefs.hideEmployers} onChange={(v) => set("hideEmployers", v)} /></Field>
+            </Card>
+              </>
+            )}
+            {settingsSection === "Search" && (
+              <>
+            <Card icon="target" title="What you want" sub="The scout only hunts for these.">
+              <Field label="Roles"><TagList id="role" placeholder="Add another role" suggestions={["Frontend developer", "Administrative officer", "Customer service", "Data entry", "Operations officer", "Teacher", "Solar technician"]} value={prefs.roles} onChange={(v) => set("roles", v)} /></Field>
+              <Field label="Experience level"><Chips options={["Internship", "Graduate trainee", "Entry level", "Mid level", "Senior"] as const} value={prefs.levels} onChange={(v) => set("levels", v)} /></Field>
+              <Field label="Job type"><Chips options={["Full-time", "Part-time", "Contract", "Internship"] as const} value={prefs.jobTypes} onChange={(v) => set("jobTypes", v)} /></Field>
+            </Card>
+            <Card icon="pin" title="Where">
+              <Field label="Work mode"><Chips options={["On-site", "Hybrid", "Remote"] as const} value={prefs.workModes} onChange={(v) => set("workModes", v)} /></Field>
+              <Field label="Locations"><TagList id="location" placeholder="Add a city or state" suggestions={["Lagos", "Anambra", "Abuja", "Enugu", "Port Harcourt"]} value={prefs.locations} onChange={(v) => set("locations", v)} /></Field>
+              <Toggle id="relocate" checked={prefs.relocate} onChange={(v) => set("relocate", v)}>I can relocate, so show any location</Toggle>
+            </Card>
+            <Card icon="clock" title="Pay and freshness">
+              {text("minSalary", "Minimum monthly pay (₦)", "No minimum")}
+              <Toggle id="unlisted" checked={prefs.keepUnlistedSalary} onChange={(v) => set("keepUnlistedSalary", v)}>Keep jobs that don't state pay</Toggle>
+              <Slider id="age" label="Posted within" shown={`${prefs.maxAgeDays} days`} min={1} max={MAX_AGE_DAYS} value={prefs.maxAgeDays} onChange={(v) => set("maxAgeDays", v)} />
+            </Card>
+            <Card icon="shield" title="Never show me" sub="Include your current employer so it never gets an application.">
+              <Field label="Companies"><TagList id="company" placeholder="Add a company" value={prefs.blockedCompanies} onChange={(v) => set("blockedCompanies", v)} /></Field>
+              <Field label="Adverts that mention"><TagList id="word" placeholder="Add a word or phrase" value={prefs.blockedWords} onChange={(v) => set("blockedWords", v)} /></Field>
             </Card>
             <Card icon="Search" title="Where to look">
               <div className="list">
@@ -1678,6 +1738,10 @@ function Scout() {
                 )}
               </Field>
             </Card>
+              </>
+            )}
+            {settingsSection === "Connections" && (
+              <>
             <Card icon="link" title="Telegram" sub="Get approvals and run summaries in your Telegram chat.">
               {integrations.some((i) => i.provider === "telegram" && i.status === "connected") ? (
                 <div className="channel-row">
@@ -1781,6 +1845,45 @@ function Scout() {
               )}
               {emailMessage && <p className="hint" role="status">{emailMessage}</p>}
             </Card>
+            <Card icon="Applying" title="Sending">
+              {settings && (
+                <>
+                  <Toggle id="pause" checked={settings.paused} onChange={(v) => updateSetting({ paused: v })}>
+                    <b>Pause everything</b><small>Stops all sending at once</small>
+                  </Toggle>
+                  <Toggle id="testmode" checked={settings.test_mode} onChange={(v) => updateSetting({ test_mode: v })}>
+                    <b>Test mode</b><small>Sends only to your own address, never the employer</small>
+                  </Toggle>
+                  {settings.test_mode && (
+                    <label className="field" htmlFor="test-email">
+                      <span className="label">Test address</span>
+                      <input
+                        id="test-email"
+                        type="email"
+                        value={settings.test_email ?? ""}
+                        onChange={(e) => setSettings((s) => (s ? { ...s, test_email: e.target.value } : s))}
+                        onBlur={(e) => updateSetting({ test_email: e.target.value })}
+                      />
+                    </label>
+                  )}
+                </>
+              )}
+              <Slider id="score" label="Minimum match score" shown={`${prefs.minScore}`} min={40} max={95} step={5} value={prefs.minScore} onChange={(v) => set("minScore", v)} />
+              <Slider id="cap" label="Daily limit" shown={`${prefs.dailyCap} a day`} min={1} max={20} value={prefs.dailyCap} onChange={(v) => set("dailyCap", v)} />
+              <Toggle id="auto" checked={settings?.auto_send_enabled ?? false} disabled={(settings?.approvals_count ?? 0) < 20} onChange={(v) => updateSetting({ auto_send_enabled: v })}>
+                <b>Auto-send strong matches</b>
+                <small>
+                  {(settings?.approvals_count ?? 0) < 20
+                    ? `${settings?.approvals_count ?? 0} of 20 approvals so far`
+                    : "On: sends only jobs that pass every check"}
+                </small>
+              </Toggle>
+              {settingsError && <p className="error" role="alert">{settingsError}</p>}
+            </Card>
+              </>
+            )}
+            {settingsSection === "Account" && (
+              <>
             <Card icon="shield" title="Plan and billing">
               {billing ? (
                 <>
@@ -1835,41 +1938,8 @@ function Scout() {
                 <a href="/privacy.html" target="_blank" rel="noreferrer">Privacy policy</a>
               </p>
             </Card>
-            <Card icon="Applying" title="Sending">
-              {settings && (
-                <>
-                  <Toggle id="pause" checked={settings.paused} onChange={(v) => updateSetting({ paused: v })}>
-                    <b>Pause everything</b><small>Stops all sending at once</small>
-                  </Toggle>
-                  <Toggle id="testmode" checked={settings.test_mode} onChange={(v) => updateSetting({ test_mode: v })}>
-                    <b>Test mode</b><small>Sends only to your own address, never the employer</small>
-                  </Toggle>
-                  {settings.test_mode && (
-                    <label className="field" htmlFor="test-email">
-                      <span className="label">Test address</span>
-                      <input
-                        id="test-email"
-                        type="email"
-                        value={settings.test_email ?? ""}
-                        onChange={(e) => setSettings((s) => (s ? { ...s, test_email: e.target.value } : s))}
-                        onBlur={(e) => updateSetting({ test_email: e.target.value })}
-                      />
-                    </label>
-                  )}
-                </>
-              )}
-              <Slider id="score" label="Minimum match score" shown={`${prefs.minScore}`} min={40} max={95} step={5} value={prefs.minScore} onChange={(v) => set("minScore", v)} />
-              <Slider id="cap" label="Daily limit" shown={`${prefs.dailyCap} a day`} min={1} max={20} value={prefs.dailyCap} onChange={(v) => set("dailyCap", v)} />
-              <Toggle id="auto" checked={settings?.auto_send_enabled ?? false} disabled={(settings?.approvals_count ?? 0) < 20} onChange={(v) => updateSetting({ auto_send_enabled: v })}>
-                <b>Auto-send strong matches</b>
-                <small>
-                  {(settings?.approvals_count ?? 0) < 20
-                    ? `${settings?.approvals_count ?? 0} of 20 approvals so far`
-                    : "On: sends only jobs that pass every check"}
-                </small>
-              </Toggle>
-              {settingsError && <p className="error" role="alert">{settingsError}</p>}
-            </Card>
+              </>
+            )}
           </>
         )}
 
