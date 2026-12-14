@@ -484,6 +484,14 @@ pre {
 .job-details { margin-top:10px; padding-top:10px; border-top:1px solid var(--line) }
 .job-details[hidden] { display:none }
 .job-details > .actions { margin-top:10px }
+.job-details .app-actions { display:flex; justify-content:flex-start; margin-top:12px }
+.job-details .error { margin:6px 0 0 }
+@media (max-width: 640px) {
+  /* Stack the details with an even gap, whatever sits above the button. */
+  .job-details { display:flex; flex-direction:column; gap:12px }
+  .job-details .app-actions { margin-top:2px }
+  .job-details .error { margin:0 }
+}
 .examples { display:flex; flex-direction:column; gap:10px }
 .examples > summary { cursor:pointer; font-weight:600; color:var(--accent); font-size:13px }
 .examples .job { margin-top:6px }

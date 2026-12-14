@@ -2065,7 +2065,7 @@ function Scout() {
                                 </div>
                               </Field>
                             )}
-                            <div className="two actions">
+                            <div className="actions app-actions">
                               <a className="button" href={app.source_url} target="_blank" rel="noreferrer">Open job</a>
                             </div>
                           </div>
