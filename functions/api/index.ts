@@ -1044,6 +1044,13 @@ app.post("/api/channels", async (c) => {
        returning id, username, title, enabled, added_at`,
       [id, username, title],
     );
+    // Linking a channel is pointless unless the Telegram source is on too.
+    await db.query(
+      `insert into user_sources (user_id, source_id, enabled)
+       select $1, 'telegram', true from source_catalog where id = 'telegram' and enabled
+       on conflict (user_id, source_id) do update set enabled = true`,
+      [id],
+    );
     return inserted.rows[0];
   });
   return c.json({ channel: row });

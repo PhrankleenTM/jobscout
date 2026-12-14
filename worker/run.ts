@@ -157,6 +157,13 @@ export async function runScanForUser(userId: string): Promise<void> {
         }
         return allowedIds.has(source.id);
       });
+      if (telegramList.length && !chosen.some((source) => source.id === "telegram")) {
+        await log(
+          db,
+          "warn",
+          `${telegramList.length} Telegram channel(s) are linked, but the Telegram source is off, so they were not read.`,
+        );
+      }
       const settled = await Promise.allSettled(chosen.map((source) => source.fetchJobs(context)));
 
       const jobs: SourceJob[] = [];
@@ -219,6 +226,12 @@ export async function runScanForUser(userId: string): Promise<void> {
              apply_email = coalesce(excluded.apply_email, jobs.apply_email),
              apply_url = excluded.apply_url,
              apply_method = case when coalesce(excluded.apply_email, jobs.apply_email) is not null then 'email' else excluded.apply_method end,
+             -- A job rejected by the rules before it was ever scored gets another
+             -- chance when it passes now, for example after a preferences change.
+             status = case when jobs.status = 'rejected' and jobs.score is null and excluded.status in ('new', 'review')
+                           then excluded.status else jobs.status end,
+             reject_reasons = case when jobs.status = 'rejected' and jobs.score is null and excluded.status in ('new', 'review')
+                                   then excluded.reject_reasons else jobs.reject_reasons end,
              updated_at = now()`,
           [
             userId,
