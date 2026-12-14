@@ -17,6 +17,7 @@ export interface SourceJob {
 
 export interface SourceContext {
   telegramChannels?: string[];
+  xAccounts?: string[];
   roles?: string[];
 }
 

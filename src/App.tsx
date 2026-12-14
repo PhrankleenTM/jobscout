@@ -4,7 +4,7 @@ import CvUpload from "./CvUpload";
 import Onboarding from "./Onboarding";
 import Admin from "./Admin";
 import Loader from "./Loader";
-import { api, EMPTY_PREFS, type ApplicationSummary, type ApplyTask, type Billing, type Channel, type EmailSender, type FoundJob, type Integration, type OnboardingState, type Question, type ScanStatus, type Settings, type SourceInfo } from "./api";
+import { api, EMPTY_PREFS, type ApplicationSummary, type ApplyTask, type Billing, type Channel, type EmailSender, type FoundJob, type Integration, type OnboardingState, type Question, type ScanStatus, type Settings, type SourceInfo, type XAccount } from "./api";
 import { classifyApplyLink, type ApplyKind } from "../functions/api/lib/apply-kind";
 import { authClient } from "./auth";
 import { checkJob, lagosDate, MAX_AGE_DAYS } from "./rules";
@@ -280,6 +280,10 @@ function Scout() {
   const [channelDraft, setChannelDraft] = useState("");
   const [channelBusy, setChannelBusy] = useState(false);
   const [channelError, setChannelError] = useState("");
+  const [xAccounts, setXAccounts] = useState<XAccount[]>([]);
+  const [xDraft, setXDraft] = useState("");
+  const [xBusy, setXBusy] = useState(false);
+  const [xError, setXError] = useState("");
   const [sources, setSources] = useState<SourceInfo[]>([]);
   const [sourcesError, setSourcesError] = useState("");
   const [integrations, setIntegrations] = useState<Integration[]>([]);
@@ -289,7 +293,6 @@ function Scout() {
   const [billingBusy, setBillingBusy] = useState(false);
   const [billingError, setBillingError] = useState("");
   const [emailSender, setEmailSender] = useState<EmailSender | null>(null);
-  const [emailPlatform, setEmailPlatform] = useState(false);
   const [emailBusy, setEmailBusy] = useState(false);
   const [emailMessage, setEmailMessage] = useState("");
   const [smtp, setSmtp] = useState({ host: "", port: "587", username: "", password: "", fromEmail: "", fromName: "" });
@@ -366,6 +369,21 @@ function Scout() {
       })
       .catch(() => {
         if (alive) setChannelError("Could not load your Telegram channels.");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .xAccounts()
+      .then((found) => {
+        if (alive) setXAccounts(found.accounts);
+      })
+      .catch(() => {
+        if (alive) setXError("Could not load your X accounts.");
       });
     return () => {
       alive = false;
@@ -517,12 +535,21 @@ function Scout() {
 
   useEffect(() => {
     let alive = true;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("email_connected")) setEmailMessage("Gmail connected. Send a test email to check it.");
+    const returned = params.get("email_error");
+    if (returned) setEmailMessage(returned);
+    if (params.has("email_connected") || params.has("email_error")) {
+      params.delete("email_connected");
+      params.delete("email_error");
+      const rest = params.toString();
+      window.history.replaceState({}, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
+    }
     api
       .emailSender()
       .then((found) => {
         if (!alive) return;
         setEmailSender(found.sender);
-        setEmailPlatform(found.platform);
       })
       .catch(() => {
         // An older API has no email integration route. The card stays hidden.
@@ -531,6 +558,18 @@ function Scout() {
       alive = false;
     };
   }, []);
+
+  const connectGmail = async () => {
+    setEmailBusy(true);
+    setEmailMessage("");
+    try {
+      const { url } = await api.gmailStart();
+      window.location.href = url;
+    } catch (e) {
+      setEmailMessage(e instanceof Error ? e.message : "Google could not be opened.");
+      setEmailBusy(false);
+    }
+  };
 
   const connectSmtp = async () => {
     setEmailBusy(true);
@@ -811,6 +850,42 @@ function Scout() {
     } catch {
       setChannels(before);
       setChannelError("That channel could not be removed.");
+    }
+  };
+
+  const addXAccount = async () => {
+    if (!xDraft.trim() || xBusy) return;
+    setXBusy(true);
+    setXError("");
+    try {
+      const { account } = await api.addXAccount(xDraft.trim());
+      setXAccounts((all) => [...all.filter((a) => a.id !== account.id), account]);
+      setXDraft("");
+    } catch (e) {
+      setXError(e instanceof Error ? e.message : "That X account could not be added.");
+    } finally {
+      setXBusy(false);
+    }
+  };
+
+  const toggleXAccount = async (account: XAccount, enabled: boolean) => {
+    setXAccounts((all) => all.map((a) => (a.id === account.id ? { ...a, enabled } : a)));
+    try {
+      await api.toggleXAccount(account.id, enabled);
+    } catch {
+      setXAccounts((all) => all.map((a) => (a.id === account.id ? { ...a, enabled: account.enabled } : a)));
+      setXError("That change could not be saved.");
+    }
+  };
+
+  const removeXAccount = async (account: XAccount) => {
+    const before = xAccounts;
+    setXAccounts((all) => all.filter((a) => a.id !== account.id));
+    try {
+      await api.removeXAccount(account.id);
+    } catch {
+      setXAccounts(before);
+      setXError("That X account could not be removed.");
     }
   };
 
@@ -1468,6 +1543,40 @@ function Scout() {
                   </div>
                 )}
               </Field>
+              <Field label="X accounts" hint="Add a public X account. The scout reads its recent posts each day.">
+                <div className="add">
+                  <input
+                    id="x-account"
+                    aria-label="X account handle or link"
+                    placeholder="@jobscout or https://x.com/jobscout"
+                    value={xDraft}
+                    onChange={(e) => setXDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addXAccount();
+                      }
+                    }}
+                  />
+                  <button type="button" onClick={addXAccount} disabled={xBusy}>
+                    {xBusy ? "Adding..." : "Add"}
+                  </button>
+                </div>
+                {xError && <p className="error" role="alert">{xError}</p>}
+                {xAccounts.length > 0 && (
+                  <div className="list">
+                    {xAccounts.map((account) => (
+                      <div className="channel-row" key={account.id}>
+                        <Toggle id={`x-${account.id}`} checked={account.enabled} onChange={(on) => toggleXAccount(account, on)}>
+                          <b>@{account.username}</b>
+                          <small>Public account</small>
+                        </Toggle>
+                        <button type="button" className="link" onClick={() => removeXAccount(account)}>Remove</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Field>
             </Card>
             <Card icon="link" title="Telegram" sub="Get approvals and run summaries in your Telegram chat.">
               {integrations.some((i) => i.provider === "telegram" && i.status === "connected") ? (
@@ -1490,23 +1599,38 @@ function Scout() {
             <Card
               icon="Applying"
               title="Sending email"
-              sub={emailSender?.provider === "smtp" ? `Sending from ${emailSender.external_id ?? "your address"}` : "Applications send from Job Scout, with replies to your address."}
+              sub={
+                emailSender?.provider === "gmail"
+                  ? `Sending from ${emailSender.external_id ?? emailSender.metadata.email ?? "your Gmail"}`
+                  : emailSender?.provider === "smtp"
+                    ? `Sending from ${emailSender.external_id ?? "your address"}`
+                    : "Applications send from Job Scout, with replies to your address."
+              }
             >
-              {emailSender?.provider === "smtp" ? (
+              {emailSender?.provider === "gmail" || emailSender?.provider === "smtp" ? (
                 <>
-                  <p className="hint">Connected through {emailSender.metadata.host ?? "your mail server"}.</p>
+                  <p className="hint">
+                    {emailSender.provider === "gmail"
+                      ? "Connected with Google. Applications go out from your address."
+                      : `Connected through ${emailSender.metadata.host ?? "your mail server"}.`}
+                  </p>
                   <div className="two actions">
                     <button type="button" onClick={() => void testEmail()} disabled={emailBusy}>
                       {emailBusy ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Sending...</span> : "Send test email"}
                     </button>
-                    <button type="button" onClick={() => void disconnectEmail()} disabled={emailBusy}>Use Job Scout sender</button>
+                    <button type="button" onClick={() => void disconnectEmail()} disabled={emailBusy}>Disconnect</button>
                   </div>
                 </>
               ) : (
                 <>
-                  <p className="hint">{emailPlatform ? "Replies go straight to your inbox." : "The Job Scout sender is not configured on the server yet."}</p>
+                  <p className="hint">
+                    Send applications from your own address. Sign in with Google once and allow sending. We never see your password.
+                  </p>
+                  <button type="button" className="primary" onClick={() => void connectGmail()} disabled={emailBusy}>
+                    {emailBusy ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Opening Google...</span> : "Connect Gmail"}
+                  </button>
                   <details>
-                    <summary>Connect your own email</summary>
+                    <summary>Use another email provider</summary>
                     <div className="two">
                       <label className="field" htmlFor="smtp-host">
                         <span className="label">Mail server</span>
@@ -1533,7 +1657,7 @@ function Scout() {
                         <input id="smtp-name" value={smtp.fromName} onChange={(e) => setSmtp((a) => ({ ...a, fromName: e.target.value }))} />
                       </label>
                     </div>
-                    <button type="button" className="primary" onClick={() => void connectSmtp()} disabled={emailBusy}>
+                    <button type="button" onClick={() => void connectSmtp()} disabled={emailBusy}>
                       {emailBusy ? <span className="btn-busy" aria-busy="true"><Loader size={13} />Checking the server...</span> : "Connect email"}
                     </button>
                   </details>

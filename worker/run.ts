@@ -7,7 +7,7 @@ import { Pool, type PoolClient } from "pg";
 import { gemini, geminiConfigured } from "./ai/gemini";
 import { AiDailyLimitError, budgetWarning, releaseAiCall, reserveAiCall } from "../functions/api/lib/ai-budget";
 import type { FeedbackExample, ScoreJob } from "./ai/types";
-import { findApplyLink, findEmail, decodeHiddenEmails } from "./contact";
+import { findApplyLink, findEmail, decodeHiddenEmails, emailIntent } from "./contact";
 import { checkJob, roleMatches } from "../src/rules";
 import type { Preferences } from "../src/types";
 import { mergePreferences } from "../shared/preferences";
@@ -17,6 +17,7 @@ import { jobbermanAlerts } from "./sources/jobberman";
 import { myJobMag } from "./sources/myjobmag";
 import { remotive } from "./sources/remotive";
 import { telegramChannels } from "./sources/telegram";
+import { xAccounts } from "./sources/x";
 import type { Source, SourceJob } from "./sources/types";
 
 try {
@@ -25,7 +26,7 @@ try {
   // In CI the values come from the environment instead.
 }
 
-const SOURCES: Source[] = [myJobMag, hotNigerianJobs, remotive, jobbermanAlerts, indeedAlerts, telegramChannels];
+const SOURCES: Source[] = [myJobMag, hotNigerianJobs, remotive, jobbermanAlerts, indeedAlerts, telegramChannels, xAccounts];
 
 const clean = (s: string) =>
   s
@@ -95,7 +96,12 @@ export async function runScanForUser(userId: string): Promise<void> {
         [userId],
       );
       const telegramList = channels.rows.map((row) => row.username as string);
-      const context = { telegramChannels: telegramList, roles: prefs.roles };
+      const xRows = await db.query(
+        "select username from x_accounts where user_id = $1 and enabled order by added_at",
+        [userId],
+      );
+      const xList = xRows.rows.map((row) => row.username as string);
+      const context = { telegramChannels: telegramList, xAccounts: xList, roles: prefs.roles };
 
       // The source catalog decides what is allowed. User choices narrow it.
       const allowed = await db.query(
@@ -107,11 +113,15 @@ export async function runScanForUser(userId: string): Promise<void> {
       const allowedIds = new Set(allowed.rows.map((row) => row.id as string));
       const chosen = SOURCES.filter((source) => {
         if (source.id === "telegram") return telegramList.length > 0 && allowedIds.has("telegram");
+        if (source.id === "x") return xList.length > 0 && allowedIds.has("x");
         if (allowedIds.size === 0) {
           return prefs.sources?.length ? prefs.sources.includes(source.name) : true;
         }
         return allowedIds.has(source.id);
       });
+      if (xList.length && !chosen.some((source) => source.id === "x")) {
+        await log(db, "warn", `${xList.length} X account(s) are linked, but the X source is off, so they were not read.`);
+      }
       if (telegramList.length && !chosen.some((source) => source.id === "telegram")) {
         await log(
           db,
@@ -161,6 +171,8 @@ export async function runScanForUser(userId: string): Promise<void> {
         counts[verdict.status === "pass" ? "pass" : verdict.status === "review" ? "review" : "reject"]++;
         const status = verdict.status === "pass" ? "new" : verdict.status === "review" ? "review" : "rejected";
         const email = job.description.match(EMAIL)?.[0] ?? null;
+        // An advert that asks for email but hides the address is not a form job.
+        const wantsEmail = emailIntent(job.description);
         const result = await db.query(
           `insert into jobs (user_id, source, source_url, title, company, location, work_mode, description,
                              monthly_salary, posted_at, deadline, apply_method, apply_email, apply_url,
@@ -200,7 +212,7 @@ export async function runScanForUser(userId: string): Promise<void> {
             job.monthlySalary,
             job.postedAt,
             job.deadline,
-            email ? "email" : job.applyUrl ? "form" : "unknown",
+            email ? "email" : wantsEmail ? "unknown" : job.applyUrl ? "form" : "unknown",
             email,
             job.applyUrl ?? job.sourceUrl,
             fingerprint(job),
@@ -226,17 +238,26 @@ export async function runScanForUser(userId: string): Promise<void> {
     const contactLimit = Math.max(1, Number(process.env.CONTACT_CHECK_LIMIT ?? 200));
     const toCheck = await withUser(async (db) => {
       const rows = await db.query(
-        `select id, source_url from jobs
+        `select id, source_url, apply_url, description from jobs
          where user_id = $1 and apply_email is null and source_url like 'http%'
            and contact_checked_at is null and contact_attempts < 3
          order by (status in ('new', 'review', 'shortlisted')) desc, found_at asc
          limit $2`,
         [userId, contactLimit],
       );
-      return rows.rows as { id: string; source_url: string }[];
+      return rows.rows as { id: string; source_url: string; apply_url: string | null; description: string | null }[];
     });
     let enriched = 0;
     let pagesRead = 0;
+    const readPage = async (url: string): Promise<string | null> => {
+      const res = await fetch(url, {
+        headers: { "user-agent": "JobScout/0.1 (+personal job search)" },
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!res.ok) return null;
+      pagesRead++;
+      return decodeHiddenEmails(await res.text());
+    };
     for (const row of toCheck) {
       let reachable = false;
       let host = "";
@@ -247,16 +268,25 @@ export async function runScanForUser(userId: string): Promise<void> {
       }
       if (host && !BLOCKED_PAGE.test(host)) {
         try {
-          const res = await fetch(row.source_url, {
-            headers: { "user-agent": "JobScout/0.1 (+personal job search)" },
-            signal: AbortSignal.timeout(20_000),
-          });
-          if (res.ok) {
+          const html = await readPage(row.source_url);
+          if (html) {
             reachable = true;
-            pagesRead++;
-            const html = decodeHiddenEmails(await res.text());
-            const email = findEmail(html, row.source_url);
-            const link = email ? null : findApplyLink(html, row.source_url);
+            let email = findEmail(html, row.source_url);
+            let link = email ? null : findApplyLink(html, row.source_url);
+            // The advert may name the method on the listing and the address on the apply page.
+            if (!email && row.apply_url && row.apply_url !== row.source_url && emailIntent(`${row.description ?? ""} ${html}`)) {
+              try {
+                if (!BLOCKED_PAGE.test(new URL(row.apply_url).hostname)) {
+                  const applyHtml = await readPage(row.apply_url);
+                  if (applyHtml) {
+                    email = findEmail(applyHtml, row.apply_url);
+                    if (!link) link = findApplyLink(applyHtml, row.apply_url);
+                  }
+                }
+              } catch {
+                // A bad apply link is ignored.
+              }
+            }
             if (email) {
               await withUser(async (db) => {
                 await db.query(

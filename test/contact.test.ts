@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decodeHiddenEmails, findApplyLink, findEmail } from "../worker/contact";
+import { decodeHiddenEmails, emailIntent, findApplyLink, findEmail } from "../worker/contact";
 
 function cfHex(email: string, key = 0x5a): string {
   const bytes = [key, ...[...email].map((ch) => ch.charCodeAt(0) ^ key)];
@@ -31,4 +31,13 @@ test("the board's own address is ignored", () => {
 test("an application form link is found", () => {
   const html = `<a href="https://careers.acme.ng/apply/123">Apply now</a>`;
   assert.equal(findApplyLink(html, "https://www.myjobmag.com/jobs/1"), "https://careers.acme.ng/apply/123");
+});
+
+test("an email instruction is recognised even without an address", () => {
+  assert.equal(emailIntent("Interested candidates should send their CV to the email below."), true);
+  assert.equal(emailIntent("Submit your application via our career portal."), false);
+});
+
+test("an address written with [at] and [dot] is read", () => {
+  assert.equal(findEmail("<p>Send CV to hr [at] acme [dot] ng</p>", "https://www.myjobmag.com/jobs/1"), "hr@acme.ng");
 });

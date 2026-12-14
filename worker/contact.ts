@@ -24,6 +24,26 @@ export function decodeHiddenEmails(html: string): string {
     .replace(/email-protection#([0-9a-f]+)/gi, (_, hex: string) => cfDecode(hex));
 }
 
+/** Undoes the common ways an address is written to stop scrapers. */
+function normaliseEmailText(text: string): string {
+  return text
+    .replace(/&#0*64;|&commat;/gi, "@")
+    .replace(/&#0*46;|&period;/gi, ".")
+    .replace(/\s*[\[(]\s*at\s*[\])]\s*/gi, "@")
+    .replace(/\s*[\[(]\s*dot\s*[\])]\s*/gi, ".");
+}
+
+/** True when the advert asks for an application by email, even if no address is written. */
+export function emailIntent(text: string): boolean {
+  const t = text.toLowerCase();
+  return (
+    /e-?mail[^.\n]{0,60}\b(cv|resume|application)\b/.test(t) ||
+    /\b(send|submit|forward)\b[^.\n]{0,40}\b(cv|resume)\b[^.\n]{0,40}\b(to|via)\b[^.\n]{0,30}\b(e-?mail|mail)\b/.test(t) ||
+    /\b(cv|resume|application)\b[^.\n]{0,40}\b(to|via)\b[^.\n]{0,20}\b(e-?mail|mail)\b/.test(t) ||
+    /apply\s+(by|via)\s+e-?mail/.test(t)
+  );
+}
+
 /** The best application email on a listing page.
  *  Never the job board's own address, and it prefers one near apply wording. */
 export function findEmail(html: string, pageUrl: string): string | null {
@@ -33,7 +53,7 @@ export function findEmail(html: string, pageUrl: string): string | null {
   } catch {
     // No usable page URL.
   }
-  const decoded = html.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ");
+  const decoded = normaliseEmailText(html.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " "));
   const mailto = [...html.matchAll(/mailto:([^"'?>\s]+)/gi)].map((m) => decodeURIComponent(m[1]));
   const plain = [...decoded.matchAll(new RegExp(EMAIL.source, "gi"))].map((m) => m[0]);
   const candidates = [...new Set([...mailto, ...plain].map((e) => e.trim().toLowerCase()))].filter((e) => !BAD_EMAIL.test(e));

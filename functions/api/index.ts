@@ -1,5 +1,6 @@
 import { Hono } from "hono";
-import { randomBytes } from "node:crypto";import { Pool, type PoolClient } from "pg";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { Pool, type PoolClient } from "pg";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
@@ -7,8 +8,8 @@ import { attachDatabasePool } from "@neon/functions";
 import { answerKey } from "./lib/answers";
 import { paystackEventId, verifyPaystackSignature, type PaystackEvent } from "./lib/paystack";
 import { cvFileName, renderCv } from "./lib/pdf";
-import { loadSmtp, sendForUser } from "./lib/email";
-import { sendSmtp, verifySmtp, type SmtpConfig } from "./lib/smtp";
+import { loadGmail, loadSmtp, sendForUser } from "./lib/email";
+import { verifySmtp, type SmtpConfig } from "./lib/smtp";
 import { encryptionKey, sealSecret } from "./lib/secrets";
 import { answerCallback, editTelegram, sendTelegramTo } from "./lib/telegram";
 import { generateApplication, verifyTruth, type JobInput } from "./lib/tailor";
@@ -92,7 +93,12 @@ async function authenticate(header: string | undefined): Promise<Claims | null> 
 }
 
 app.use("/api/*", async (c, next) => {
-  if (c.req.path === "/api/telegram/webhook" || c.req.path === "/api/billing/webhook") return next();
+  if (
+    c.req.path === "/api/telegram/webhook" ||
+    c.req.path === "/api/billing/webhook" ||
+    c.req.path === "/api/integrations/email/google/callback"
+  )
+    return next();
   const claims = await authenticate(c.req.header("authorization"));
   if (!claims) return c.json({ error: "Unauthorized" }, 401);
   c.set("claims", claims);
@@ -1079,6 +1085,64 @@ app.delete("/api/channels/:channelId", async (c) => {
   return c.json({ ok: true });
 });
 
+app.get("/api/x-accounts", async (c) => {
+  const id = c.get("claims").sub;
+  const rows = await withUser(id, (db) =>
+    db.query("select id, username, enabled, added_at from x_accounts where user_id = $1 order by added_at", [id]),
+  );
+  return c.json({ accounts: rows.rows });
+});
+
+app.post("/api/x-accounts", async (c) => {
+  const id = c.get("claims").sub;
+  const body = await c.req.json<{ username?: string }>().catch(() => null);
+  const username = (body?.username ?? "")
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/^(www\.)?(x|twitter)\.com\//i, "")
+    .replace(/[@/].*$/, "");
+  if (!/^[A-Za-z0-9_]{1,15}$/.test(username)) {
+    return c.json({ error: "Enter an X handle like @jobscout, or a link to the account." }, 400);
+  }
+  const row = await withUser(id, async (db) => {
+    const inserted = await db.query(
+      `insert into x_accounts (user_id, username) values ($1, $2)
+       on conflict (user_id, username) do update set enabled = true
+       returning id, username, enabled, added_at`,
+      [id, username],
+    );
+    await db.query(
+      `insert into user_sources (user_id, source_id, enabled)
+       select $1, 'x', true from source_catalog where id = 'x' and enabled
+       on conflict (user_id, source_id) do update set enabled = true`,
+      [id],
+    );
+    return inserted.rows[0];
+  });
+  return c.json({ account: row });
+});
+
+app.patch("/api/x-accounts/:accountId", async (c) => {
+  const id = c.get("claims").sub;
+  const body = await c.req.json<{ enabled?: boolean }>().catch(() => null);
+  if (typeof body?.enabled !== "boolean") return c.json({ error: "Expected enabled true or false" }, 400);
+  const row = await withUser(id, async (db) => {
+    const updated = await db.query(
+      "update x_accounts set enabled = $3 where id = $1 and user_id = $2 returning id, username, enabled",
+      [c.req.param("accountId"), id, body.enabled],
+    );
+    return updated.rows[0] ?? null;
+  });
+  if (!row) return c.json({ error: "That X account was not found" }, 404);
+  return c.json({ account: row });
+});
+
+app.delete("/api/x-accounts/:accountId", async (c) => {
+  const id = c.get("claims").sub;
+  await withUser(id, (db) => db.query("delete from x_accounts where id = $1 and user_id = $2", [c.req.param("accountId"), id]));
+  return c.json({ ok: true });
+});
+
 // Sources come from the catalog. A user can only switch on what the platform allows.
 app.get("/api/sources", async (c) => {
   const id = c.get("claims").sub;
@@ -1148,16 +1212,105 @@ app.delete("/api/integrations/telegram", async (c) => {
   return c.json({ ok: true });
 });
 
-// Sending email: the platform sender by default, or the user's own mail server.
+// Sending email: the platform sender by default, Gmail or the user's own mail server.
+const GOOGLE_SCOPES = "openid email https://www.googleapis.com/auth/gmail.send";
+
+function signState(userId: string): string {
+  const payload = Buffer.from(JSON.stringify({ userId, exp: Date.now() + 10 * 60_000 })).toString("base64url");
+  const sig = createHmac("sha256", encryptionKey(process.env.APP_ENCRYPTION_KEY)).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+function readState(state: string): string | null {
+  const [payload, sig] = state.split(".");
+  if (!payload || !sig) return null;
+  const expected = createHmac("sha256", encryptionKey(process.env.APP_ENCRYPTION_KEY)).update(payload).digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  try {
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { userId?: string; exp?: number };
+    return data.userId && (data.exp ?? 0) > Date.now() ? data.userId : null;
+  } catch {
+    return null;
+  }
+}
+
 app.get("/api/integrations/email", async (c) => {
   const id = c.get("claims").sub;
   const row = await withUser(id, (db) =>
     db.query(
-      "select provider, status, external_id, metadata, updated_at from integrations where user_id = $1 and provider in ('smtp','email') order by updated_at desc limit 1",
+      "select provider, status, external_id, metadata, updated_at from integrations where user_id = $1 and provider in ('gmail','smtp','email') order by updated_at desc limit 1",
       [id],
     ),
   );
   return c.json({ sender: row.rows[0] ?? null, platform: Boolean(process.env.EMAIL_FROM) });
+});
+
+// One button: the user signs in with Google and agrees to send mail as themselves.
+app.get("/api/integrations/email/google/start", async (c) => {
+  const id = c.get("claims").sub;
+  const clientId = process.env.GMAIL_CLIENT_ID ?? process.env.GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.GMAIL_CLIENT_SECRET ?? process.env.GOOGLE_CLIENT_SECRET;
+  if (!clientId || !clientSecret || !process.env.APP_ENCRYPTION_KEY) {
+    return c.json({ error: "Google sign-in is not set up on the server yet." }, 503);
+  }
+  const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  url.searchParams.set("client_id", clientId);
+  url.searchParams.set("redirect_uri", `${new URL(c.req.url).origin}/api/integrations/email/google/callback`);
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("scope", GOOGLE_SCOPES);
+  url.searchParams.set("access_type", "offline");
+  url.searchParams.set("prompt", "consent");
+  url.searchParams.set("include_granted_scopes", "true");
+  url.searchParams.set("state", signState(id));
+  return c.json({ url: url.toString() });
+});
+
+app.get("/api/integrations/email/google/callback", async (c) => {
+  const publicUrl = process.env.APP_PUBLIC_URL ?? ORIGINS[0] ?? new URL(c.req.url).origin;
+  const back = (params: Record<string, string>) => c.redirect(`${publicUrl}/?${new URLSearchParams(params)}`);
+  const code = c.req.query("code");
+  const userId = process.env.APP_ENCRYPTION_KEY ? readState(c.req.query("state") ?? "") : null;
+  if (!code || !userId) return back({ email_error: "The sign-in did not finish. Try again." });
+
+  const redirectUri = `${new URL(c.req.url).origin}/api/integrations/email/google/callback`;
+  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code,
+      client_id: process.env.GMAIL_CLIENT_ID ?? process.env.GOOGLE_CLIENT_ID ?? "",
+      client_secret: process.env.GMAIL_CLIENT_SECRET ?? process.env.GOOGLE_CLIENT_SECRET ?? "",
+      redirect_uri: redirectUri,
+      grant_type: "authorization_code",
+    }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const token = (await tokenRes.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; scope?: string; error_description?: string };
+  if (!tokenRes.ok || !token.refresh_token) {
+    return back({ email_error: token.error_description?.slice(0, 80) ?? "Google did not return access. Try again." });
+  }
+
+  const infoRes = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
+    headers: { authorization: `Bearer ${token.access_token}` },
+    signal: AbortSignal.timeout(20_000),
+  });
+  const info = (await infoRes.json().catch(() => ({}))) as { email?: string };
+  if (!info.email) return back({ email_error: "Google did not share an email address." });
+
+  const sealed = sealSecret(JSON.stringify({ refreshToken: token.refresh_token }), encryptionKey(process.env.APP_ENCRYPTION_KEY));
+  await withUser(userId, (db) =>
+    db.query(
+      `insert into integrations (user_id, provider, status, external_id, sealed_secret, metadata)
+       values ($1, 'gmail', 'connected', $2, $3::jsonb, $4::jsonb)
+       on conflict (user_id, provider) do update
+       set status = 'connected', external_id = excluded.external_id,
+           sealed_secret = excluded.sealed_secret, metadata = excluded.metadata, updated_at = now()`,
+      [userId, info.email, JSON.stringify(sealed), JSON.stringify({ email: info.email, scope: token.scope ?? GOOGLE_SCOPES })],
+    ),
+  );
+  return back({ email_connected: "1" });
 });
 
 app.put("/api/integrations/email/smtp", async (c) => {
@@ -1188,8 +1341,8 @@ app.put("/api/integrations/email/smtp", async (c) => {
   try {
     await verifySmtp(config);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return c.json({ error: `The mail server refused the connection: ${message.slice(0, 160)}` }, 400);
+    console.error("smtp check failed", error);
+    return c.json({ error: "The mail server refused the connection. Check the details and try again." }, 400);
   }
 
   const sealed = sealSecret(JSON.stringify({ username: config.username, password }), encryptionKey(process.env.APP_ENCRYPTION_KEY));
@@ -1208,26 +1361,28 @@ app.put("/api/integrations/email/smtp", async (c) => {
 
 app.post("/api/integrations/email/test", async (c) => {
   const id = c.get("claims").sub;
-  const smtp = await loadSmtp(pool, id);
-  if (!smtp) return c.json({ error: "Connect your email first." }, 400);
+  const gmail = await loadGmail(pool, id);
+  const smtp = gmail ? null : await loadSmtp(pool, id);
+  if (!gmail && !smtp) return c.json({ error: "Connect your email first." }, 400);
   const prefs = await withUser(id, (db) => db.query("select data from preferences where user_id = $1", [id]));
-  const to = String((prefs.rows[0]?.data as { email?: string } | undefined)?.email ?? "") || smtp.fromEmail;
+  const from = gmail?.fromEmail ?? smtp?.fromEmail ?? "";
+  const to = String((prefs.rows[0]?.data as { email?: string } | undefined)?.email ?? "") || from;
   try {
-    await sendSmtp(smtp, {
+    await sendForUser(pool, id, {
       to,
       subject: "Job Scout test email",
       body: "Your email is connected. Job Scout can now send applications from this address.",
     });
     return c.json({ ok: true, to });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return c.json({ error: `The test email failed: ${message.slice(0, 160)}` }, 502);
+    console.error("test email failed", error);
+    return c.json({ error: "The test email could not be sent. Check the connection and try again." }, 502);
   }
 });
 
 app.delete("/api/integrations/email", async (c) => {
   const id = c.get("claims").sub;
-  await withUser(id, (db) => db.query("delete from integrations where user_id = $1 and provider in ('smtp','email')", [id]));
+  await withUser(id, (db) => db.query("delete from integrations where user_id = $1 and provider in ('gmail','smtp','email')", [id]));
   return c.json({ ok: true });
 });
 

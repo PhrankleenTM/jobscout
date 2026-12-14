@@ -201,6 +201,13 @@ export interface Channel {
   added_at: string;
 }
 
+export interface XAccount {
+  id: string;
+  username: string;
+  enabled: boolean;
+  added_at: string;
+}
+
 export interface SourceInfo {
   id: string;
   name: string;
@@ -218,10 +225,10 @@ export interface Integration {
   updated_at: string;
 }
 
-export interface EmailSender {  provider: "smtp" | "email";
+export interface EmailSender {  provider: "smtp" | "email" | "gmail";
   status: string;
   external_id: string | null;
-  metadata: { host?: string; port?: number; secure?: boolean; fromEmail?: string; fromName?: string };
+  metadata: { host?: string; port?: number; secure?: boolean; fromEmail?: string; fromName?: string; email?: string };
   updated_at: string;
 }
 
@@ -458,6 +465,24 @@ export const api = {
 
   removeChannel: (channelId: string) => request<{ ok: true }>(`/api/channels/${channelId}`, { method: "DELETE" }),
 
+  xAccounts: () => request<{ accounts: XAccount[] }>("/api/x-accounts"),
+
+  addXAccount: (username: string) =>
+    request<{ account: XAccount }>("/api/x-accounts", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username }),
+    }),
+
+  toggleXAccount: (accountId: string, enabled: boolean) =>
+    request<{ account: XAccount }>(`/api/x-accounts/${accountId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    }),
+
+  removeXAccount: (accountId: string) => request<{ ok: true }>(`/api/x-accounts/${accountId}`, { method: "DELETE" }),
+
   sources: () => request<{ sources: SourceInfo[] }>("/api/sources"),
 
   integrations: () => request<{ integrations: Integration[] }>("/api/integrations"),
@@ -467,6 +492,8 @@ export const api = {
   disconnectTelegram: () => request<{ ok: true }>("/api/integrations/telegram", { method: "DELETE" }),
 
   emailSender: () => request<{ sender: EmailSender | null; platform: boolean }>("/api/integrations/email"),
+
+  gmailStart: () => request<{ url: string }>("/api/integrations/email/google/start"),
 
   connectSmtp: (input: { host: string; port: number; secure: boolean; username: string; password: string; fromEmail: string; fromName: string }) =>
     request<{ ok: true }>("/api/integrations/email/smtp", {

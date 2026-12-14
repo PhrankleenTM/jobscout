@@ -1,20 +1,23 @@
 // Sends one application email through the Gmail API, with an optional CV attachment.
-let cached: { token: string; expires: number } | null = null;
+export interface MailCredentials {
+  clientId: string;
+  clientSecret: string;
+  refreshToken: string;
+}
 
-async function accessToken(): Promise<string> {
-  if (cached && cached.expires > Date.now() + 30_000) return cached.token;
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-  const refreshToken = process.env.GOOGLE_REFRESH_TOKEN;
-  if (!clientId || !clientSecret || !refreshToken) throw new Error("Gmail sending is not connected.");
+const cached = new Map<string, { token: string; expires: number }>();
+
+async function accessTokenFor(credentials: MailCredentials): Promise<string> {
+  const hit = cached.get(credentials.refreshToken);
+  if (hit && hit.expires > Date.now() + 30_000) return hit.token;
 
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
-      client_id: clientId,
-      client_secret: clientSecret,
-      refresh_token: refreshToken,
+      client_id: credentials.clientId,
+      client_secret: credentials.clientSecret,
+      refresh_token: credentials.refreshToken,
       grant_type: "refresh_token",
     }),
     signal: AbortSignal.timeout(20_000),
@@ -23,8 +26,16 @@ async function accessToken(): Promise<string> {
   if (!res.ok || !body.access_token) {
     throw new Error(`Gmail sign-in failed (${body.error ?? res.status}). Reconnect Gmail with send access.`);
   }
-  cached = { token: body.access_token, expires: Date.now() + (body.expires_in ?? 3600) * 1000 };
-  return cached.token;
+  cached.set(credentials.refreshToken, { token: body.access_token, expires: Date.now() + (body.expires_in ?? 3600) * 1000 });
+  return body.access_token;
+}
+
+async function accessToken(): Promise<string> {
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  const refreshToken = process.env.GOOGLE_REFRESH_TOKEN;
+  if (!clientId || !clientSecret || !refreshToken) throw new Error("Gmail sending is not connected.");
+  return accessTokenFor({ clientId, clientSecret, refreshToken });
 }
 
 const encodeHeader = (text: string) =>
@@ -69,8 +80,8 @@ export function buildRawMessage({ from, to, subject, body, attachment }: MailInp
   return Buffer.from(lines.join("\r\n"), "utf8").toString("base64url");
 }
 
-export async function sendMail(input: MailInput): Promise<{ id: string }> {
-  const token = await accessToken();
+export async function sendMail(input: MailInput, credentials?: MailCredentials): Promise<{ id: string }> {
+  const token = credentials ? await accessTokenFor(credentials) : await accessToken();
   const res = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
