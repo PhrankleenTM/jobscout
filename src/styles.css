@@ -189,8 +189,6 @@ main > .card:nth-child(5) { animation-delay:.12s }
 .chip[aria-pressed="true"]::before { content:"✓ " }
 .chip-x { font-size:15px; line-height:1; opacity:.6; transition:opacity .15s }
 .chip[aria-pressed="true"]:hover .chip-x { opacity:1 }
-.chip-clear { border-style:dashed; color:var(--muted); background:transparent }
-.chip-clear:hover { color:var(--danger); border-color:var(--danger) }
 
 .scan-live {
   display:flex; align-items:center; gap:9px; margin:2px 0 4px; padding:9px 11px;

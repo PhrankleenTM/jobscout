@@ -210,11 +210,6 @@ function Chips<T extends string>({ options, value, onChange }: { options: readon
           </button>
         );
       })}
-      {value.length > 0 && (
-        <button type="button" className="chip chip-clear" onClick={() => onChange([])}>
-          Clear all
-        </button>
-      )}
     </div>
   );
 }
@@ -226,21 +221,43 @@ function TagList({ id, suggestions = [], value, onChange, placeholder }: { id: s
     if (t && !value.some((v) => v.toLowerCase() === t.toLowerCase())) onChange([...value, t]);
     setDraft("");
   };
-  // Selected values come first. Suggestions are only quick-add options, so a
-  // value that is already selected is never shown twice with different casing.
-  const seen = new Set<string>();
-  const options: string[] = [];
-  for (const option of [...value, ...suggestions]) {
-    const key = option.trim().toLowerCase();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    options.push(option);
-  }
+  // Only your values are bubbles. Suggestions show while typing, so nothing
+  // you did not choose takes up space.
   return (
     <>
-      {options.length > 0 && <Chips options={options} value={value} onChange={onChange} />}
+      {value.length > 0 && (
+        <div className="chips">
+          {value.map((item) => (
+            <button
+              type="button"
+              key={item}
+              className="chip"
+              aria-pressed="true"
+              aria-label={`${item}, selected. Press to remove.`}
+              title={`Remove ${item}`}
+              onClick={() => onChange(value.filter((v) => v !== item))}
+            >
+              {item}
+              <span className="chip-x" aria-hidden="true">×</span>
+            </button>
+          ))}
+        </div>
+      )}
       <div className="add">
-        <input id={id} aria-label={placeholder} value={draft} placeholder={placeholder} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), add())} />
+        <input
+          id={id}
+          list={`${id}-options`}
+          aria-label={placeholder}
+          value={draft}
+          placeholder={placeholder}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), add())}
+        />
+        <datalist id={`${id}-options`}>
+          {suggestions
+            .filter((suggestion) => !value.some((v) => v.toLowerCase() === suggestion.toLowerCase()))
+            .map((suggestion) => <option key={suggestion} value={suggestion} />)}
+        </datalist>
         <button type="button" onClick={add}>Add</button>
       </div>
     </>
