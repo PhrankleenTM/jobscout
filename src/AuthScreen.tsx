@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { authClient } from "./auth";
 import Loader from "./Loader";
+import BrandMark from "./BrandMark";
 
 type Mode = "signin" | "signup" | "forgot" | "sent" | "reset" | "done";
 
@@ -120,7 +121,7 @@ export default function AuthScreen() {
   return (
     <div className="app auth">
       <header className="hero auth-hero">
-        <div className="brand">Job Scout</div>
+        <div className="brand"><BrandMark size={28} />Job Scout</div>
         <h1>Your private <em>job search</em>.</h1>
         <p className="hint auth-hint">Sign in to reach your settings and CV. Your details stay in your own account.</p>
       </header>

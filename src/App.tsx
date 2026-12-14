@@ -4,6 +4,7 @@ import CvUpload from "./CvUpload";
 import Onboarding from "./Onboarding";
 import Admin from "./Admin";
 import Loader from "./Loader";
+import BrandMark from "./BrandMark";
 import { api, EMPTY_PREFS, type ApplicationSummary, type ApplyTask, type Billing, type Channel, type EmailSender, type FoundJob, type Integration, type OnboardingState, type Question, type ScanStatus, type Settings, type SourceInfo, type XAccount } from "./api";
 import { classifyApplyLink, type ApplyKind } from "../functions/api/lib/apply-kind";
 import { authClient } from "./auth";
@@ -1272,9 +1273,10 @@ function Scout() {
 
   return (
     <div className="app">
+      <a className="skip-link" href="#main">Skip to content</a>
       <header className="topbar">
         <div className="brand">
-          <span className="brand-mark"><Icon name="target" /></span>
+          <BrandMark size={26} />
           Job Scout
         </div>
         <nav className="js-tabs">
@@ -1292,7 +1294,7 @@ function Scout() {
         </div>
       </header>
 
-      <main key={tab}>
+      <main id="main" key={tab}>
         <div className="page-head">
           <h1>{tab}</h1>
           {PAGE_HINTS[tab] && <p className="hint">{PAGE_HINTS[tab]}</p>}
@@ -1377,6 +1379,7 @@ function Scout() {
               {jobsError && <p className="error" role="alert">{jobsError}</p>}
               {jobs.length === 0 ? (
                 <div className="empty">
+                  <img className="empty-art" src="/brand/product/jobscout-empty-state.svg" alt="" width={120} height={120} />
                   <b>Nothing left to review</b>
                   <p className="hint">
                     Everything open is either already applied to or marked "Not for me". A new scan will add more, or bring one back from the lists below.
