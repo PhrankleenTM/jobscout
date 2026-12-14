@@ -12,13 +12,28 @@ const resetClient = authClient as unknown as {
 
 const initialMode = (): Mode => (new URLSearchParams(window.location.search).get("token") ? "reset" : "signin");
 
+/** A plain message when the auth server sends the user back with an error. */
+function returnedAuthError(): string {
+  const params = new URLSearchParams(window.location.search);
+  const raw = params.get("error_description") ?? params.get("error") ?? "";
+  if (!raw) return "";
+  console.warn("Auth returned:", raw);
+  const text = raw.toLowerCase();
+  if (text.includes("account_not_linked")) {
+    return "This email already has an account with a different sign-in method. Sign in the way you did when you created it.";
+  }
+  if (text.includes("access_denied")) return "Google sign-in was cancelled.";
+  if (text.includes("redirect_uri_mismatch")) return "Google sign-in is not set up correctly yet.";
+  return "Google sign-in could not finish. Try again.";
+}
+
 export default function AuthScreen() {
   const [mode, setMode] = useState<Mode>(initialMode);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(returnedAuthError);
 
   const token = new URLSearchParams(window.location.search).get("token") ?? "";
 

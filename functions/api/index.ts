@@ -10,7 +10,7 @@ import { paystackEventId, verifyPaystackSignature, type PaystackEvent } from "./
 import { cvFileName, renderCv } from "./lib/pdf";
 import { loadGmail, loadSmtp, sendForUser, NoEmailSenderError } from "./lib/email";
 import { verifySmtp, type SmtpConfig } from "./lib/smtp";
-import { encryptionKey, sealSecret } from "./lib/secrets";
+import { encryptionKey, openSecret, sealSecret, type SealedSecret } from "./lib/secrets";
 import { answerCallback, editTelegram, sendTelegramTo } from "./lib/telegram";
 import { generateApplication, verifyTruth, type JobInput } from "./lib/tailor";
 import { releaseAiCall, reserveAiCall } from "./lib/ai-budget";
@@ -1103,7 +1103,10 @@ app.post("/api/x-accounts", async (c) => {
     .trim()
     .replace(/^https?:\/\//i, "")
     .replace(/^(www\.)?(x|twitter)\.com\//i, "")
-    .replace(/[@/].*$/, "");
+    .replace(/^@/, "")
+    .split(/[/?#]/)[0]
+    .replace(/^@/, "")
+    .trim();
   if (!/^[A-Za-z0-9_]{1,15}$/.test(username)) {
     return c.json({ error: "Enter an X handle like @jobscout, or a link to the account." }, 400);
   }
@@ -1283,7 +1286,6 @@ app.get("/api/integrations/email/google/start", async (c) => {
   url.searchParams.set("scope", GOOGLE_SCOPES);
   url.searchParams.set("access_type", "offline");
   url.searchParams.set("prompt", "consent");
-  url.searchParams.set("include_granted_scopes", "true");
   const returnTo = returnTargets(c.req.header("origin"), new URL(c.req.url).origin)[0];
   url.searchParams.set("state", signState(id, returnTo));
   return c.json({ url: url.toString() });
@@ -1309,9 +1311,13 @@ app.get("/api/integrations/email/google/callback", async (c) => {
     }),
     signal: AbortSignal.timeout(20_000),
   });
-  const token = (await tokenRes.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; scope?: string; error_description?: string };
+  const token = (await tokenRes.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; scope?: string; error?: string; error_description?: string };
   if (!tokenRes.ok || !token.refresh_token) {
-    return back({ email_error: token.error_description?.slice(0, 80) ?? "Google did not return access. Try again." });
+    console.error("gmail token exchange failed", token.error, token.error_description);
+    return back({
+      email_error:
+        "Google did not give lasting access. Remove Job Scout at myaccount.google.com/permissions, then connect again.",
+    });
   }
 
   const infoRes = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
@@ -1404,6 +1410,26 @@ app.post("/api/integrations/email/test", async (c) => {
 
 app.delete("/api/integrations/email", async (c) => {
   const id = c.get("claims").sub;
+  // Withdraw the Google grant too, so connecting again issues a fresh token.
+  const rows = await withUser(id, (db) =>
+    db.query("select provider, sealed_secret from integrations where user_id = $1 and provider in ('gmail','smtp','email')", [id]),
+  );
+  for (const row of rows.rows) {
+    if (row.provider !== "gmail" || !row.sealed_secret) continue;
+    try {
+      const secret = JSON.parse(openSecret(row.sealed_secret as SealedSecret, encryptionKey(process.env.APP_ENCRYPTION_KEY))) as {
+        refreshToken?: string;
+      };
+      if (secret.refreshToken) {
+        await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(secret.refreshToken)}`, {
+          method: "POST",
+          signal: AbortSignal.timeout(10_000),
+        });
+      }
+    } catch (error) {
+      console.warn("could not revoke Gmail access", error);
+    }
+  }
   await withUser(id, (db) => db.query("delete from integrations where user_id = $1 and provider in ('gmail','smtp','email')", [id]));
   return c.json({ ok: true });
 });
