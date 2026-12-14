@@ -210,6 +210,11 @@ function Chips<T extends string>({ options, value, onChange }: { options: readon
           </button>
         );
       })}
+      {value.length > 0 && (
+        <button type="button" className="chip chip-clear" onClick={() => onChange([])}>
+          Clear all
+        </button>
+      )}
     </div>
   );
 }
@@ -221,7 +226,16 @@ function TagList({ id, suggestions = [], value, onChange, placeholder }: { id: s
     if (t && !value.some((v) => v.toLowerCase() === t.toLowerCase())) onChange([...value, t]);
     setDraft("");
   };
-  const options = [...new Set([...suggestions, ...value])];
+  // Selected values come first. Suggestions are only quick-add options, so a
+  // value that is already selected is never shown twice with different casing.
+  const seen = new Set<string>();
+  const options: string[] = [];
+  for (const option of [...value, ...suggestions]) {
+    const key = option.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    options.push(option);
+  }
   return (
     <>
       {options.length > 0 && <Chips options={options} value={value} onChange={onChange} />}
@@ -297,7 +311,7 @@ function Scout() {
   const [emailMessage, setEmailMessage] = useState("");
   const [jobNotes, setJobNotes] = useState<Record<string, { kind: "email" | "cv" | "error" | "ok"; message: string }>>({});
   const [openJob, setOpenJob] = useState<string | null>(null);
-  const [googleLinked, setGoogleLinked] = useState<boolean | null>(null);
+  const [googleLinked, setGoogleLinked] = useState(() => new URLSearchParams(window.location.search).get("linked") === "google");
   const [linkBusy, setLinkBusy] = useState(false);
   const [linkMessage, setLinkMessage] = useState("");
   const [smtp, setSmtp] = useState({ host: "", port: "587", username: "", password: "", fromEmail: "", fromName: "" });
@@ -602,7 +616,10 @@ function Scout() {
         setLinkMessage("This build cannot link accounts yet.");
         return;
       }
-      const { data, error } = await client.linkIdentity({ provider: "google", options: { redirectTo: window.location.origin } });
+      const { data, error } = await client.linkIdentity({
+        provider: "google",
+        options: { redirectTo: `${window.location.origin}/?linked=google` },
+      });
       if (error) {
         setLinkMessage(error.message || "Google could not be linked.");
         return;
@@ -1783,9 +1800,7 @@ function Scout() {
               {telegramError && <p className="error" role="alert">{telegramError}</p>}
             </Card>
             <Card icon="link" title="Sign-in methods" sub="Use Google or your password for this same account.">
-              {googleLinked === null ? (
-                <p className="hint">Checking what is linked...</p>
-              ) : googleLinked ? (
+              {googleLinked ? (
                 <p className="ok">Google is linked. You can sign in with Google or your password.</p>
               ) : (
                 <>

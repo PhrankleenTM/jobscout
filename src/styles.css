@@ -175,6 +175,7 @@ main > .card:nth-child(5) { animation-delay:.12s }
 .label { font-weight:600; font-size:12.5px }
 .hint { color:var(--muted); font-size:12.5px }
 .two { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px }
+.two > * { min-width:0 }
 
 .chips { display:flex; flex-wrap:wrap; gap:6px }
 .chip {
@@ -188,6 +189,8 @@ main > .card:nth-child(5) { animation-delay:.12s }
 .chip[aria-pressed="true"]::before { content:"✓ " }
 .chip-x { font-size:15px; line-height:1; opacity:.6; transition:opacity .15s }
 .chip[aria-pressed="true"]:hover .chip-x { opacity:1 }
+.chip-clear { border-style:dashed; color:var(--muted); background:transparent }
+.chip-clear:hover { color:var(--danger); border-color:var(--danger) }
 
 .scan-live {
   display:flex; align-items:center; gap:9px; margin:2px 0 4px; padding:9px 11px;
@@ -483,6 +486,9 @@ pre {
 .reasons { margin:6px 0; padding-left:16px; font-size:12.5px; color:var(--muted) }
 .reasons li { margin:2px 0 }
 .job-actions { margin-top:6px }
+.job-actions { align-items:center }
+.job-actions .hint { overflow-wrap:anywhere }
+.job-actions button { max-width:100%; white-space:normal }
 .job-actions button { padding:6px 10px; border-radius:6px }
 
 /* Prepared application */
