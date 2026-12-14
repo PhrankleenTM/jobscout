@@ -1211,8 +1211,10 @@ function Scout() {
       return [...all.filter((f) => f.jobId !== jobId), { ...old, ...patch }];
     });
 
-  const shownApps = appFilter === "all" ? apps : apps.filter((app) => app.status === appFilter);
-  const appCount = (status: string) => apps.filter((app) => app.status === status).length;
+  // A prepared draft is not an application yet. It stays on its job card until approved.
+  const visibleApps = apps.filter((app) => app.status !== "draft");
+  const shownApps = appFilter === "all" ? visibleApps : visibleApps.filter((app) => app.status === appFilter);
+  const appCount = (status: string) => visibleApps.filter((app) => app.status === status).length;
 
   const jobGroup = (job: FoundJob) => {
     const task = tasks.find((t) => t.application_id === job.application_id);
@@ -1595,7 +1597,7 @@ function Scout() {
             </section>
             <div className="welcome-stats">
               <button type="button" className="stat" onClick={() => setTab("Jobs")}><b>{jobs.length}</b><span>open jobs</span></button>
-              <button type="button" className="stat" onClick={() => setTab("Applications")}><b>{apps.length}</b><span>applications</span></button>
+              <button type="button" className="stat" onClick={() => setTab("Applications")}><b>{visibleApps.length}</b><span>applications</span></button>
               <button type="button" className="stat" onClick={() => setTab("Settings")}><b>{emailSender ? "On" : "Off"}</b><span>sending email</span></button>
             </div>
             <Card icon="target" title="How it works" sub="Three steps, then you review.">
@@ -2006,7 +2008,7 @@ function Scout() {
 
           <Card icon="Applications" title="Applications" sub="Prepared, approved, sent and their outcomes.">
             {appsError && <p className="error" role="alert">{appsError}</p>}
-            {apps.length === 0 ? (
+            {visibleApps.length === 0 ? (
               <div className="empty">
                 <img className="empty-art" src="/brand/product/jobscout-empty-state.svg" alt="" width={120} height={120} />
                 <b>No applications yet</b>
@@ -2016,7 +2018,7 @@ function Scout() {
             ) : (
               <>
                 <div className="chips">
-                  <button type="button" className="chip" aria-pressed={appFilter === "all"} onClick={() => setAppFilter("all")}>All ({apps.length})</button>
+                  <button type="button" className="chip" aria-pressed={appFilter === "all"} onClick={() => setAppFilter("all")}>All ({visibleApps.length})</button>
                   {APP_STATUSES.filter((status) => appCount(status) > 0).map((status) => (
                     <button type="button" key={status} className="chip" aria-pressed={appFilter === status} onClick={() => setAppFilter(status)}>
                       {status} ({appCount(status)})
