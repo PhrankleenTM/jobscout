@@ -13,6 +13,9 @@ import { REJECT_REASONS, type Feedback, type Job, type Preferences } from "./typ
 
 const TABS = ["Home", "Jobs", "Settings", "Applications"] as const;
 type Tab = (typeof TABS)[number] | "Admin";
+// Google account linking needs the app and the auth server on one site.
+// Turn this on once the custom domain is set up.
+const CAN_LINK_GOOGLE = false;
 
 const PAGE_HINTS: Record<Tab, string> = {
   Home: "",
@@ -598,6 +601,7 @@ function Scout() {
   }, []);
 
   useEffect(() => {
+    if (!CAN_LINK_GOOGLE) return;
     let alive = true;
     fetch(`${authBaseUrl}/list-accounts`, { credentials: "include", headers: { accept: "application/json" } })
       .then((res) => (res.ok ? res.json() : null))
@@ -1812,6 +1816,7 @@ function Scout() {
               )}
               {telegramError && <p className="error" role="alert">{telegramError}</p>}
             </Card>
+            {CAN_LINK_GOOGLE && (
             <Card icon="link" title="Sign-in methods" sub="Use Google or your password for this same account.">
               {googleLinked ? (
                 <p className="ok">Google is linked. You can sign in with Google or your password.</p>
@@ -1825,6 +1830,7 @@ function Scout() {
               )}
               {linkMessage && <p className="error" role="alert">{linkMessage}</p>}
             </Card>
+            )}
             <Card
               icon="Applying"
               title="Sending email"
