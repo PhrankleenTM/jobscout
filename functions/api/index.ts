@@ -1215,13 +1215,13 @@ app.delete("/api/integrations/telegram", async (c) => {
 // Sending email: the platform sender by default, Gmail or the user's own mail server.
 const GOOGLE_SCOPES = "openid email https://www.googleapis.com/auth/gmail.send";
 
-function signState(userId: string): string {
-  const payload = Buffer.from(JSON.stringify({ userId, exp: Date.now() + 10 * 60_000 })).toString("base64url");
+function signState(userId: string, returnTo: string): string {
+  const payload = Buffer.from(JSON.stringify({ userId, returnTo, exp: Date.now() + 10 * 60_000 })).toString("base64url");
   const sig = createHmac("sha256", encryptionKey(process.env.APP_ENCRYPTION_KEY)).update(payload).digest("base64url");
   return `${payload}.${sig}`;
 }
 
-function readState(state: string): string | null {
+function readState(state: string): { userId: string; returnTo: string } | null {
   const [payload, sig] = state.split(".");
   if (!payload || !sig) return null;
   const expected = createHmac("sha256", encryptionKey(process.env.APP_ENCRYPTION_KEY)).update(payload).digest("base64url");
@@ -1229,11 +1229,29 @@ function readState(state: string): string | null {
   const b = Buffer.from(expected);
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
   try {
-    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { userId?: string; exp?: number };
-    return data.userId && (data.exp ?? 0) > Date.now() ? data.userId : null;
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { userId?: string; returnTo?: string; exp?: number };
+    if (!data.userId || (data.exp ?? 0) <= Date.now()) return null;
+    return { userId: data.userId, returnTo: data.returnTo ?? "" };
   } catch {
     return null;
   }
+}
+
+/** Where the browser goes after Google. Prefer a public https page over localhost. */
+function returnTargets(origin: string | undefined, apiOrigin: string): string[] {
+  const seen = new Set<string>();
+  const all = [origin, process.env.APP_PUBLIC_URL, ...ORIGINS, apiOrigin]
+    .filter((value): value is string => Boolean(value))
+    .map((value) => value.replace(/\/+$/, ""))
+    .filter((value) => {
+      try {
+        return /^https?:$/.test(new URL(value).protocol) && !seen.has(value) && Boolean(seen.add(value));
+      } catch {
+        return false;
+      }
+    });
+  const secure = all.filter((value) => value.startsWith("https://"));
+  return [...secure, ...all.filter((value) => !value.startsWith("https://"))];
 }
 
 app.get("/api/integrations/email", async (c) => {
@@ -1263,16 +1281,17 @@ app.get("/api/integrations/email/google/start", async (c) => {
   url.searchParams.set("access_type", "offline");
   url.searchParams.set("prompt", "consent");
   url.searchParams.set("include_granted_scopes", "true");
-  url.searchParams.set("state", signState(id));
+  const returnTo = returnTargets(c.req.header("origin"), new URL(c.req.url).origin)[0];
+  url.searchParams.set("state", signState(id, returnTo));
   return c.json({ url: url.toString() });
 });
 
 app.get("/api/integrations/email/google/callback", async (c) => {
-  const publicUrl = process.env.APP_PUBLIC_URL ?? ORIGINS[0] ?? new URL(c.req.url).origin;
-  const back = (params: Record<string, string>) => c.redirect(`${publicUrl}/?${new URLSearchParams(params)}`);
+  const state = process.env.APP_ENCRYPTION_KEY ? readState(c.req.query("state") ?? "") : null;
+  const publicUrl = returnTargets(c.req.header("origin"), new URL(c.req.url).origin)[0] ?? new URL(c.req.url).origin;
+  const back = (params: Record<string, string>) => c.redirect(`${state?.returnTo || publicUrl}/?${new URLSearchParams(params)}`);
   const code = c.req.query("code");
-  const userId = process.env.APP_ENCRYPTION_KEY ? readState(c.req.query("state") ?? "") : null;
-  if (!code || !userId) return back({ email_error: "The sign-in did not finish. Try again." });
+  if (!code || !state) return back({ email_error: "The sign-in did not finish. Try again." });
 
   const redirectUri = `${new URL(c.req.url).origin}/api/integrations/email/google/callback`;
   const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
@@ -1300,14 +1319,14 @@ app.get("/api/integrations/email/google/callback", async (c) => {
   if (!info.email) return back({ email_error: "Google did not share an email address." });
 
   const sealed = sealSecret(JSON.stringify({ refreshToken: token.refresh_token }), encryptionKey(process.env.APP_ENCRYPTION_KEY));
-  await withUser(userId, (db) =>
+  await withUser(state.userId, (db) =>
     db.query(
       `insert into integrations (user_id, provider, status, external_id, sealed_secret, metadata)
        values ($1, 'gmail', 'connected', $2, $3::jsonb, $4::jsonb)
        on conflict (user_id, provider) do update
        set status = 'connected', external_id = excluded.external_id,
            sealed_secret = excluded.sealed_secret, metadata = excluded.metadata, updated_at = now()`,
-      [userId, info.email, JSON.stringify(sealed), JSON.stringify({ email: info.email, scope: token.scope ?? GOOGLE_SCOPES })],
+      [state.userId, info.email, JSON.stringify(sealed), JSON.stringify({ email: info.email, scope: token.scope ?? GOOGLE_SCOPES })],
     ),
   );
   return back({ email_connected: "1" });
