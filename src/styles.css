@@ -483,6 +483,9 @@ pre {
 .job-row.open .chev { background:var(--soft); border-color:var(--accent); color:var(--accent) }
 .job-details { margin-top:10px; padding-top:10px; border-top:1px solid var(--line) }
 .job-details[hidden] { display:none }
+.examples { display:flex; flex-direction:column; gap:10px }
+.examples > summary { cursor:pointer; font-weight:600; color:var(--accent); font-size:13px }
+.examples .job { margin-top:6px }
 
 /* Bring back button in Not for me */
 .restore {

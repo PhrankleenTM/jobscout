@@ -329,6 +329,7 @@ function Scout() {
   const [emailMessage, setEmailMessage] = useState("");
   const [jobNotes, setJobNotes] = useState<Record<string, { kind: "email" | "cv" | "error" | "ok"; message: string }>>({});
   const [openJob, setOpenJob] = useState<string | null>(null);
+  const [openApp, setOpenApp] = useState<string | null>(null);
   const [googleLinked, setGoogleLinked] = useState(() => new URLSearchParams(window.location.search).get("linked") === "google");
   const [linkBusy, setLinkBusy] = useState(false);
   const [linkMessage, setLinkMessage] = useState("");
@@ -2005,41 +2006,78 @@ function Scout() {
 
           <Card icon="Applications" title="Applications" sub="Prepared, approved, sent and their outcomes.">
             {appsError && <p className="error" role="alert">{appsError}</p>}
-            <div className="chips">
-              <button type="button" className="chip" aria-pressed={appFilter === "all"} onClick={() => setAppFilter("all")}>All ({apps.length})</button>
-              {APP_STATUSES.map((status) => (
-                <button type="button" key={status} className="chip" aria-pressed={appFilter === status} onClick={() => setAppFilter(status)}>
-                  {status} ({appCount(status)})
-                </button>
-              ))}
-            </div>
-            {apps.length === 0 && <p className="hint">Nothing yet. Prepare an application from the Jobs tab.</p>}
-            {apps.length > 0 && shownApps.length === 0 && <p className="hint">No applications with that status.</p>}
-            {shownApps.map((app) => (
-              <article className="job-row" key={app.id}>
-                <div>
-                  <b>{app.title}</b>
-                  <p className="hint">
-                    {[app.company, app.email_to, app.sent_at ? new Date(app.sent_at).toLocaleDateString() : null].filter(Boolean).join(" · ")}
-                  </p>
-                  <div className="app-status"><StatusBadge status={app.status} /></div>
-                  {app.error && <p className="error">{app.error}</p>}
-                  {["sent", "replied", "interview", "offer", "rejected"].includes(app.status) && (
-                    <div className="chips">
-                      {(["replied", "interview", "offer", "rejected"] as const).map((outcome) => (
-                        <button type="button" key={outcome} className="chip" aria-pressed={app.status === outcome} onClick={() => setAppStatus(app.id, outcome)}>
-                          {outcome}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+            {apps.length === 0 ? (
+              <div className="empty">
+                <img className="empty-art" src="/brand/product/jobscout-empty-state.svg" alt="" width={120} height={120} />
+                <b>No applications yet</b>
+                <p className="hint">Prepare one from the Jobs tab and it will appear here.</p>
+                <button type="button" onClick={() => setTab("Jobs")}>Go to jobs</button>
+              </div>
+            ) : (
+              <>
+                <div className="chips">
+                  <button type="button" className="chip" aria-pressed={appFilter === "all"} onClick={() => setAppFilter("all")}>All ({apps.length})</button>
+                  {APP_STATUSES.filter((status) => appCount(status) > 0).map((status) => (
+                    <button type="button" key={status} className="chip" aria-pressed={appFilter === status} onClick={() => setAppFilter(status)}>
+                      {status} ({appCount(status)})
+                    </button>
+                  ))}
                 </div>
-                <a href={app.source_url} target="_blank" rel="noreferrer">Open</a>
-              </article>
-            ))}
+                {shownApps.length === 0 ? (
+                  <p className="hint">No applications with that status.</p>
+                ) : (
+                  shownApps.map((app) => {
+                    const open = openApp === app.id;
+                    return (
+                      <article className={`job-row ${open ? "open" : ""}`} key={app.id}>
+                        <div className="job-main">
+                          <button
+                            type="button"
+                            className="job-summary"
+                            aria-expanded={open}
+                            aria-controls={`app-${app.id}`}
+                            onClick={() => setOpenApp(open ? null : app.id)}
+                          >
+                            <span className="job-summary-text">
+                              <span className="row">
+                                <b>{app.title}</b>
+                                <StatusBadge status={app.status} />
+                              </span>
+                              <span className="hint">
+                                {[app.company, app.sent_at ? new Date(app.sent_at).toLocaleDateString() : null].filter(Boolean).join(" · ")}
+                              </span>
+                            </span>
+                            <span className="chev" aria-hidden="true">{open ? "−" : "+"}</span>
+                          </button>
+                          <div className="job-details" id={`app-${app.id}`} hidden={!open}>
+                            {app.email_to && <p className="hint">Email: {app.email_to}</p>}
+                            {app.error && <p className="error">{app.error}</p>}
+                            {["sent", "replied", "interview", "offer", "rejected"].includes(app.status) && (
+                              <Field label="Outcome">
+                                <div className="chips">
+                                  {(["replied", "interview", "offer", "rejected"] as const).map((outcome) => (
+                                    <button type="button" key={outcome} className="chip" aria-pressed={app.status === outcome} onClick={() => setAppStatus(app.id, outcome)}>
+                                      {outcome}
+                                    </button>
+                                  ))}
+                                </div>
+                              </Field>
+                            )}
+                            <div className="two actions">
+                              <a className="button" href={app.source_url} target="_blank" rel="noreferrer">Open job</a>
+                            </div>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })
+                )}
+              </>
+            )}
           </Card>
-            <h2 className="page-heading">Feedback</h2>
-<p className="notice">These three jobs are made-up examples. They show how your settings filter listings and how you'll rate real ones.</p>
+            <Card icon="Feedback" title="How your rules work" sub="Three made-up examples show how your settings filter listings.">
+              <details className="examples">
+                <summary>Show the examples</summary>
             {EXAMPLES.map((job) => {
               const v = checkJob(job, prefs);
               const f = feedback.find((x) => x.jobId === job.id);
@@ -2069,6 +2107,8 @@ function Scout() {
                 </article>
               );
             })}
+              </details>
+            </Card>
           </>
         )}
 
