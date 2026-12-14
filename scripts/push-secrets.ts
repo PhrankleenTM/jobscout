@@ -3,6 +3,12 @@
 import { readFileSync } from "node:fs";
 import sealedbox from "tweetnacl-sealedbox-js";
 
+try {
+  process.loadEnvFile(".env.local");
+} catch {
+  // CI can pass the values in the environment instead.
+}
+
 const repo = "PhrankleenTM/jobscout";
 const token = readFileSync(".env.local", "utf8")
   .split(/\r?\n/)
@@ -24,6 +30,9 @@ const publicKey = Buffer.from(key, "base64");
 const wanted: Record<string, string | undefined> = {
   WORKER_DATABASE_URL: process.env.WORKER_DATABASE_URL,
   APP_ENCRYPTION_KEY: process.env.APP_ENCRYPTION_KEY,
+  GMAIL_CLIENT_ID: process.env.GMAIL_CLIENT_ID,
+  GMAIL_CLIENT_SECRET: process.env.GMAIL_CLIENT_SECRET,
+  X_BEARER_TOKEN: process.env.X_BEARER_TOKEN,
 };
 
 for (const [name, value] of Object.entries(wanted)) {
