@@ -127,7 +127,7 @@ img.brand-mark-dark { display:none }
   transition:border-color .15s ease;
 }
 .stat:hover { border-color:var(--accent) }
-.stat b { font:700 20px var(--display) }
+.stat b { font:700 20px var(--display); font-variant-numeric:tabular-nums }
 .stat span { font-size:11.5px; color:var(--muted) }
 .steps { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:10px }
 .steps li { display:flex; flex-direction:column; gap:2px; padding-left:12px; border-left:2px solid var(--accent) }

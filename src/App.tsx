@@ -5,6 +5,7 @@ import Onboarding from "./Onboarding";
 import Admin from "./Admin";
 import Loader from "./Loader";
 import BrandMark from "./BrandMark";
+import CountUp from "./CountUp";
 import { api, EMPTY_PREFS, type ApplicationSummary, type ApplyTask, type Billing, type Channel, type EmailSender, type FoundJob, type Integration, type OnboardingState, type Question, type ScanStatus, type Settings, type SourceInfo, type XAccount } from "./api";
 import { classifyApplyLink, type ApplyKind } from "../functions/api/lib/apply-kind";
 import { authClient, authBaseUrl } from "./auth";
@@ -1598,8 +1599,8 @@ function Scout() {
               </div>
             </section>
             <div className="welcome-stats">
-              <button type="button" className="stat" onClick={() => setTab("Jobs")}><b>{jobs.length}</b><span>open jobs</span></button>
-              <button type="button" className="stat" onClick={() => setTab("Applications")}><b>{sentCount}</b><span>applications</span></button>
+              <button type="button" className="stat" onClick={() => setTab("Jobs")}><b><CountUp value={jobs.length} /></b><span>open jobs</span></button>
+              <button type="button" className="stat" onClick={() => setTab("Applications")}><b><CountUp value={sentCount} /></b><span>applications</span></button>
               <button type="button" className="stat" onClick={() => setTab("Settings")}><b>{emailSender ? "On" : "Off"}</b><span>sending email</span></button>
             </div>
             <Card icon="target" title="How it works" sub="Three steps, then you review.">
