@@ -9,8 +9,7 @@ export default function CountUp({ value, duration = 700 }: { value: number; dura
 
   useEffect(() => {
     const begin = shownRef.current;
-    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (reduce || begin === value) {
+    if (begin === value) {
       shownRef.current = value;
       setShown(value);
       return;
