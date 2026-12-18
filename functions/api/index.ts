@@ -1436,8 +1436,8 @@ app.delete("/api/integrations/email", async (c) => {
 
 app.get("/api/applications", async (c) => {
   const id = c.get("claims").sub;
-  const rows = await withUser(id, (db) =>
-    db.query(
+  const result = await withUser(id, async (db) => {
+    const rows = await db.query(
       `select a.id, a.job_id, a.status, a.error, a.email_to, a.email_subject, a.sent_at, a.approved_at, a.updated_at,
               j.title, j.company, j.source_url, j.score
        from applications a join jobs j on j.id = a.job_id and j.user_id = a.user_id
@@ -1445,9 +1445,18 @@ app.get("/api/applications", async (c) => {
        order by a.updated_at desc
        limit 100`,
       [id],
-    ),
-  );
-  return c.json({ applications: rows.rows });
+    );
+    // Counts come from every row, not just the latest page, so totals stay steady.
+    const counts = await db.query(
+      "select status, count(*)::int as n from applications where user_id = $1 group by status",
+      [id],
+    );
+    return {
+      applications: rows.rows,
+      counts: Object.fromEntries(counts.rows.map((row) => [row.status as string, row.n as number])),
+    };
+  });
+  return c.json(result);
 });
 
 app.patch("/api/applications/:applicationId", async (c) => {

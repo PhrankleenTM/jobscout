@@ -342,6 +342,7 @@ function Scout() {
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [apps, setApps] = useState<ApplicationSummary[]>([]);
+  const [appCounts, setAppCounts] = useState<Record<string, number>>({});
   const [appsError, setAppsError] = useState("");
   const [sending, setSending] = useState<string[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -729,6 +730,7 @@ function Scout() {
       .applications()
       .then((found) => {
         if (alive) setApps(found.applications);
+        if (alive) setAppCounts(found.counts ?? {});
       })
       .catch(() => {
         if (alive) setAppsError("Could not load your applications.");
@@ -801,6 +803,7 @@ function Scout() {
         ]);
         setJobs(foundJobs.jobs);
         setApps(foundApps.applications);
+        setAppCounts(foundApps.counts ?? {});
         setTasks(foundTasks.tasks);
         if (foundQuestions) setQuestions(foundQuestions.questions);
         if (foundScan) setScanStatus(foundScan.status);
@@ -1153,6 +1156,7 @@ function Scout() {
     try {
       const found = await api.applications();
       setApps(found.applications);
+      setAppCounts(found.counts ?? {});
     } catch {
       setAppsError("Could not load your applications.");
     }
@@ -1209,6 +1213,10 @@ function Scout() {
   // Only applications that actually went out. Drafts and approved-but-unsent stay on their job card.
   const SENT_STATUSES = ["sent", "replied", "interview", "offer", "rejected"];
   const visibleApps = apps.filter((app) => SENT_STATUSES.includes(app.status));
+  // The list is capped, so the total comes from the server counts when present.
+  const sentCount = Object.keys(appCounts).length
+    ? SENT_STATUSES.reduce((total, status) => total + (appCounts[status] ?? 0), 0)
+    : visibleApps.length;
 
   const jobGroup = (job: FoundJob) => {
     const task = tasks.find((t) => t.application_id === job.application_id);
@@ -1591,7 +1599,7 @@ function Scout() {
             </section>
             <div className="welcome-stats">
               <button type="button" className="stat" onClick={() => setTab("Jobs")}><b>{jobs.length}</b><span>open jobs</span></button>
-              <button type="button" className="stat" onClick={() => setTab("Applications")}><b>{visibleApps.length}</b><span>applications</span></button>
+              <button type="button" className="stat" onClick={() => setTab("Applications")}><b>{sentCount}</b><span>applications</span></button>
               <button type="button" className="stat" onClick={() => setTab("Settings")}><b>{emailSender ? "On" : "Off"}</b><span>sending email</span></button>
             </div>
             <Card icon="target" title="How it works" sub="Three steps, then you review.">
@@ -2004,7 +2012,7 @@ function Scout() {
 
           <Card icon="Applications" title="Applications" sub="Sent applications and their outcomes.">
             {appsError && <p className="error" role="alert">{appsError}</p>}
-            {visibleApps.length === 0 ? (
+            {sentCount === 0 ? (
               <div className="empty">
                 <img className="empty-art" src="/brand/product/jobscout-empty-state.svg" alt="" width={120} height={120} />
                 <b>No sent applications yet</b>
@@ -2013,6 +2021,9 @@ function Scout() {
               </div>
             ) : (
               <>
+                {visibleApps.length === 0 && (
+                  <p className="hint">Your sent applications are older than the latest list below. They are still counted.</p>
+                )}
                 {visibleApps.map((app) => {
                     const open = openApp === app.id;
                     return (

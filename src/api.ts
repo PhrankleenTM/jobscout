@@ -513,7 +513,7 @@ export const api = {
       body: JSON.stringify({ enabled }),
     }),
 
-  applications: () => request<{ applications: ApplicationSummary[] }>("/api/applications"),
+  applications: () => request<{ applications: ApplicationSummary[]; counts?: Record<string, number> }>("/api/applications"),
 
   setApplicationStatus: (applicationId: string, status: string) =>
     request<{ application: { id: string; status: string } }>(`/api/applications/${applicationId}`, {
