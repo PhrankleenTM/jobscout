@@ -1,9 +1,11 @@
 // Counts a number up to its new value, without moving when reduced motion is on.
 import { useEffect, useRef, useState } from "react";
 
-export default function CountUp({ value, duration = 600 }: { value: number; duration?: number }) {
-  const [shown, setShown] = useState(value);
-  const shownRef = useRef(value);
+export default function CountUp({ value, duration = 700 }: { value: number; duration?: number }) {
+  // Start at zero so the first render counts up too, even when the data was
+  // already loaded before this screen mounted.
+  const [shown, setShown] = useState(0);
+  const shownRef = useRef(0);
 
   useEffect(() => {
     const begin = shownRef.current;
