@@ -111,8 +111,9 @@ Write a tailored CV, a cover letter and an application email, using only the fac
 - Certifications: include TRCN and IELTS for teaching or English roles. Otherwise include a certificate only when the advert asks for it, and return an empty list when none apply.
 - Keep the same employers, dates and qualifications. Bullets may rephrase the base CV, but must not add a skill, tool or result that is not there.
 - The summary is 2 to 3 sentences. Keep at most 12 skills and at most 5 bullets per role.
-- The cover letter: 3 short paragraphs, 120 to 180 words, warm and direct.
-- The email: a subject line and a short body, 60 to 120 words, ready to paste.
+- The cover letter: a greeting line ("Dear Hiring Manager," or "Dear <company> team,"), then 3 short paragraphs separated by a blank line, then a closing on its own lines: "Best regards," followed by the applicant's full name. 120 to 180 words in the body, warm and direct.
+- The email: a subject line, then a body with a greeting line, 2 short paragraphs separated by a blank line, and a sign-off ("Best regards," followed by the applicant's full name). 60 to 120 words, ready to paste.
+- Put real line breaks ("\\n") inside the JSON strings. Never write the letter or the email as one long paragraph, and never run the greeting or the closing into the body.
 - Never mention expected pay, salary expectations or notice period in the cover letter or email, unless the advert explicitly asks for them. Never sound entitled: no demands, no "I expect", just interest and what you can do.
 - If you mention when you can start, say exactly "I am available to start immediately." Never say a number of days.
 
@@ -132,6 +133,85 @@ Return JSON:
   "emailSubject": string,
   "emailBody": string
 }`;
+}
+
+/** Turns a block of text into separate paragraphs, splitting sentences
+ *  evenly when the model returned one wall of text. */
+function splitParagraphs(text: string): string[] {
+  const cleaned = String(text ?? "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .trim();
+  if (!cleaned) return [];
+
+  const blocks = cleaned
+    .split(/\n\s*\n/)
+    .map((block) => block.replace(/\n+/g, " ").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  if (blocks.length > 1) return blocks;
+
+  const flat = cleaned.replace(/\s+/g, " ").trim();
+  const sentences = (flat.match(/[^.!?]+[.!?]+(?:["')\]]+)?|[^.!?]+$/g) ?? [flat]).map((s) => s.trim()).filter(Boolean);
+
+  const out: string[] = [];
+  let rest = sentences;
+  // The greeting is its own line even when it was glued to the first sentence.
+  const greeting = rest[0]?.match(/^(dear|hello|hi)\b[^.!?]*?[,.:!]\s*/i);
+  if (greeting) {
+    out.push(greeting[0].trim());
+    rest = [rest[0].slice(greeting[0].length).trim(), ...rest.slice(1)].filter(Boolean);
+  }
+  // So is the sign-off.
+  let closing = "";
+  const last = rest[rest.length - 1] ?? "";
+  const closingMatch = last.match(/(best regards|kind regards|warm regards|regards|sincerely|thank you)\b.*$/i);
+  if (closingMatch && closingMatch.index !== undefined) {
+    closing = last.slice(closingMatch.index).trim();
+    const before = last.slice(0, closingMatch.index).trim();
+    rest = [...rest.slice(0, -1), ...(before ? [before] : [])];
+  }
+
+  // Aim for three body paragraphs, but never more than there are sentences.
+  const target = Math.min(3, rest.length);
+  if (target <= 1) {
+    if (rest.length) out.push(rest.join(" "));
+  } else {
+    const total = rest.join(" ").split(/\s+/).filter(Boolean).length;
+    const per = total / target;
+    let current: string[] = [];
+    let words = 0;
+    let made = 0;
+    for (const sentence of rest) {
+      current.push(sentence);
+      words += sentence.split(/\s+/).filter(Boolean).length;
+      if (words >= per && made < target - 1) {
+        out.push(current.join(" "));
+        current = [];
+        words = 0;
+        made++;
+      }
+    }
+    if (current.length) out.push(current.join(" "));
+  }
+  if (closing) out.push(closing);
+  return out;
+}
+
+/** Makes sure a letter or email keeps its greeting, paragraphs and sign-off. */
+export function tidyProse(text: string, fullName: string): string {
+  const paragraphs = splitParagraphs(text);
+  if (!paragraphs.length) return "";
+  if (!/^(dear|hello|hi)\b/i.test(paragraphs[0])) paragraphs.unshift("Dear Hiring Manager,");
+
+  const tail = paragraphs.slice(-2).join(" ");
+  const closing = /(best regards|kind regards|warm regards|regards|sincerely|thank you)\b/i;
+  if (!closing.test(tail)) {
+    paragraphs.push(fullName ? `Best regards,\n${fullName}` : "Best regards,");
+  } else if (fullName && !tail.toLowerCase().includes(fullName.toLowerCase())) {
+    const last = paragraphs.length - 1;
+    paragraphs[last] = `${paragraphs[last].replace(/[,\s]+$/, ",")} ${fullName}`.replace(/\s+/g, " ").trim();
+  }
+  return paragraphs.join("\n\n");
 }
 
 export async function generateApplication(
@@ -184,9 +264,9 @@ export async function generateApplication(
       certifications: (raw.cv?.certifications ?? []).filter((s) => typeof s === "string"),
       languages: (raw.cv?.languages ?? []).filter((s) => typeof s === "string"),
     },
-    coverLetter: String(raw.coverLetter ?? ""),
+    coverLetter: tidyProse(String(raw.coverLetter ?? ""), prefs.fullName),
     emailSubject: String(raw.emailSubject ?? ""),
-    emailBody: String(raw.emailBody ?? ""),
+    emailBody: tidyProse(String(raw.emailBody ?? ""), prefs.fullName),
   };
 }
 

@@ -6,7 +6,7 @@
     "scripts": {
         "dev": "vite",
         "build": "tsc --noEmit && vite build",
-        "test": "tsx --test test/rules.test.ts test/apply-kind.test.ts test/answers.test.ts test/preferences.test.ts test/plans.test.ts test/queue.test.ts test/secrets.test.ts test/paystack.test.ts test/ai-budget.test.ts test/gemini.test.ts test/contact.test.ts test/x.test.ts",
+        "test": "tsx --test test/rules.test.ts test/apply-kind.test.ts test/answers.test.ts test/preferences.test.ts test/plans.test.ts test/queue.test.ts test/secrets.test.ts test/paystack.test.ts test/ai-budget.test.ts test/gemini.test.ts test/contact.test.ts test/x.test.ts test/tailor-format.test.ts",
         "test:form": "tsx --test test/form-fill.test.ts",
         "apply-form": "tsx worker/apply-form.ts",
         "auto-send": "tsx worker/auto-send.ts",

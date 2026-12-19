@@ -258,7 +258,7 @@ export async function runScanForUser(userId: string): Promise<void> {
       pagesRead++;
       return decodeHiddenEmails(await res.text());
     };
-    for (const row of toCheck) {
+    const checkContact = async (row: (typeof toCheck)[number]): Promise<void> => {
       let reachable = false;
       let host = "";
       try {
@@ -328,8 +328,37 @@ export async function runScanForUser(userId: string): Promise<void> {
           [row.id, reachable, userId],
         ),
       );
-      await sleep(600);
-    }
+    };
+
+    // Pages are read a few at a time. One host still gets one request at a
+    // time, with a pause between them, so parallel reads stay polite.
+    const contactConcurrency = Math.max(1, Number(process.env.CONTACT_CHECK_CONCURRENCY ?? 6));
+    const contactDelayMs = Math.max(0, Number(process.env.CONTACT_DELAY_MS ?? 300));
+    const hostChains = new Map<string, Promise<void>>();
+    const onHost = (host: string, task: () => Promise<void>): Promise<void> => {
+      const previous = hostChains.get(host) ?? Promise.resolve();
+      const next = previous.then(task, task);
+      hostChains.set(host, next.catch(() => {}));
+      return next;
+    };
+    let cursor = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(contactConcurrency, toCheck.length) }, async () => {
+        while (cursor < toCheck.length) {
+          const row = toCheck[cursor++];
+          let host = "unknown";
+          try {
+            host = new URL(row.source_url).hostname;
+          } catch {
+            // A malformed URL is handled inside checkContact.
+          }
+          await onHost(host, async () => {
+            await checkContact(row);
+            if (contactDelayMs) await sleep(contactDelayMs);
+          });
+        }
+      }),
+    );
     if (toCheck.length) {
       await withUser((db) =>
         log(db, "info", `Read ${pagesRead} of ${toCheck.length} listing pages and found ${enriched} application emails.`),
