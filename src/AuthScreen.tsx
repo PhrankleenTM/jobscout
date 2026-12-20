@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { authClient } from "./auth";
 import Loader from "./Loader";
 import BrandMark from "./BrandMark";
+import { PasswordInput } from "./PasswordInput";
 
 type Mode = "signin" | "signup" | "forgot" | "sent" | "reset" | "done";
 
@@ -151,7 +152,7 @@ export default function AuthScreen() {
               </label>
               <label className="field" htmlFor="auth-password">
                 <span className="label">Password</span>
-                <input id="auth-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+                <PasswordInput id="auth-password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
               </label>
               {error && <p className="error" role="alert">{error}</p>}
               <button className="primary" type="submit" disabled={busy}>
@@ -176,7 +177,7 @@ export default function AuthScreen() {
               <label className="field" htmlFor="signup-password">
                 <span className="label">Password</span>
                 <span className="hint">At least 8 characters.</span>
-                <input id="signup-password" type="password" autoComplete="new-password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} required />
+                <PasswordInput id="signup-password" autoComplete="new-password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} required />
               </label>
               <p className="hint">By creating an account you accept the <a href="/terms.html" target="_blank" rel="noreferrer">terms</a> and <a href="/privacy.html" target="_blank" rel="noreferrer">privacy policy</a>.</p>
               {error && <p className="error" role="alert">{error}</p>}
@@ -216,7 +217,7 @@ export default function AuthScreen() {
               <h2>Choose a new password</h2>
               <label className="field" htmlFor="new-password">
                 <span className="label">New password</span>
-                <input id="new-password" type="password" autoComplete="new-password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} required />
+                <PasswordInput id="new-password" autoComplete="new-password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} required />
               </label>
               {error && <p className="error" role="alert">{error}</p>}
               <button className="primary" type="submit" disabled={busy}>

@@ -6,6 +6,7 @@ import Admin from "./Admin";
 import Loader from "./Loader";
 import BrandMark from "./BrandMark";
 import CountUp from "./CountUp";
+import { PasswordInput } from "./PasswordInput";
 import { api, EMPTY_PREFS, type ApplicationSummary, type ApplyTask, type Billing, type Channel, type EmailSender, type FoundJob, type Integration, type OnboardingState, type Question, type ScanStatus, type Settings, type SourceInfo, type XAccount } from "./api";
 import { classifyApplyLink, type ApplyKind } from "../functions/api/lib/apply-kind";
 import { authClient, authBaseUrl } from "./auth";
@@ -1891,7 +1892,7 @@ function Scout() {
                       </label>
                       <label className="field" htmlFor="smtp-pass">
                         <span className="label">Password or app password</span>
-                        <input id="smtp-pass" type="password" autoComplete="current-password" value={smtp.password} onChange={(e) => setSmtp((a) => ({ ...a, password: e.target.value }))} />
+                        <PasswordInput id="smtp-pass" autoComplete="current-password" value={smtp.password} onChange={(e) => setSmtp((a) => ({ ...a, password: e.target.value }))} />
                       </label>
                       <label className="field" htmlFor="smtp-from">
                         <span className="label">Send from</span>

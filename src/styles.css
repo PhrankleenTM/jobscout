@@ -223,6 +223,39 @@ input:not([type="checkbox"]):not([type="range"]):focus, textarea:focus, select:f
   input:not([type="checkbox"]):not([type="range"]), textarea, select { font-size:16px }
 }
 textarea { resize:vertical }
+
+/* Password field with a curtain that opens to reveal it */
+.password-wrap { position:relative; display:block }
+.password-wrap input { padding-right:42px }
+.peek {
+  position:absolute; inset-inline-end:4px; top:50%; transform:translateY(-50%);
+  width:32px; height:32px; padding:0; display:grid; place-items:center;
+  border:0; border-radius:7px; background:transparent; color:var(--muted);
+  transition:color .15s ease, background .15s ease;
+}
+.peek:hover { color:var(--accent); background:var(--soft) }
+.peek:focus-visible { outline:2px solid var(--accent); outline-offset:1px }
+.peek.shown { color:var(--accent) }
+.peek svg { width:20px; height:20px; overflow:visible }
+.peek-rod, .peek-fold { fill:none; stroke:currentColor; stroke-linecap:round }
+.peek-rod { stroke-width:1.6 }
+.peek-fold { stroke-width:1; opacity:.3; transition:opacity .3s ease }
+.peek-finial { fill:currentColor }
+.peek-curtain {
+  fill:currentColor; opacity:.7;
+  transition:transform .4s cubic-bezier(.34,1.3,.64,1), opacity .3s ease;
+}
+.peek.shown .peek-left { transform:translateX(-3.4px) }
+.peek.shown .peek-right { transform:translateX(3.4px) }
+.peek.shown .peek-curtain { opacity:.45 }
+.peek.shown .peek-fold { opacity:.12 }
+.peek-spark, .peek-dot {
+  fill:var(--accent); opacity:0; transform:scale(.3);
+  transform-box:fill-box; transform-origin:center;
+  transition:opacity .25s ease .12s, transform .45s cubic-bezier(.34,1.56,.64,1) .12s;
+}
+.peek.shown .peek-spark, .peek.shown .peek-dot { opacity:1; transform:scale(1) }
+@media (prefers-reduced-motion: reduce) { .peek * { transition:none } }
 .add { display:flex; gap:6px }
 .add button { background:var(--soft); color:var(--accent); border:1px solid transparent; border-radius:8px; padding:0 14px; font-weight:600 }
 
