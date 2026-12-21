@@ -81,9 +81,11 @@ async function workOne(): Promise<boolean> {
 }
 
 let lastSchedule = 0;
-console.log(`Worker ${workerId} started. Priority: ${JSON.stringify(JOB_PRIORITY)}`);
+const concurrency = Math.max(1, Number(process.env.WORKER_CONCURRENCY ?? 1));
+console.log(`Worker ${workerId} started with ${concurrency} slot(s). Priority: ${JSON.stringify(JOB_PRIORITY)}`);
+const running = new Set<Promise<boolean>>();
 try {
-  while (!stopping) {
+  while (!stopping || running.size > 0) {
     try {
       // Reaping and scheduling are cheap and safe to repeat.
       if (Date.now() - lastSchedule > 60 * 60_000) {
@@ -93,10 +95,17 @@ try {
         lastSchedule = Date.now();
         console.log("Queue depth:", await queueDepth(pool));
       }
-      const worked = await workOne();
-      if (!worked) {
-        if (once) break;
+      // Keep every slot busy. claim() already stops two workers taking the same job.
+      while (!stopping && running.size < concurrency) {
+        const task = workOne();
+        running.add(task);
+        task.finally(() => running.delete(task)).catch(() => {});
+      }
+      if (running.size === 0) {
+        if (once || stopping) break;
         await sleep(pollMs);
+      } else {
+        await Promise.race(running);
       }
     } catch (error) {
       console.error("Worker loop error:", error instanceof Error ? error.message : error);
@@ -108,6 +117,7 @@ try {
       await sleep(pollMs);
     }
   }
+  await Promise.allSettled(running);
 } finally {
   await pool.end();
   console.log("Worker stopped.");

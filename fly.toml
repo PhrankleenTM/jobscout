@@ -3,7 +3,7 @@
 #   fly secrets import < .env.staging                       (secrets)
 #   fly deploy
 app = "jobscout-worker-staging"
-primary_region = "jnb"
+primary_region = "fra"
 
 [build]
   dockerfile = "Dockerfile.worker"
@@ -14,6 +14,7 @@ primary_region = "jnb"
 [env]
   NODE_ENV = "production"
   WORKER_POLL_MS = "5000"
+  WORKER_CONCURRENCY = "2"
 
 [[vm]]
   size = "shared-cpu-2x"

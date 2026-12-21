@@ -1,8 +1,8 @@
 name: Worker
 
 on:
-  schedule:
-    - cron: "*/10 * * * *" # drains the queue, then exits
+  # The Fly.io worker runs continuously now, so the cron is off.
+  # Dispatch this by hand only as a fallback.
   workflow_dispatch:
 
 concurrency:

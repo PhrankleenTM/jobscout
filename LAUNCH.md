@@ -36,6 +36,10 @@ Status as of 13 December 2026. Tick a box only when it is verified, not when it 
 
 - [ ] Deploy the worker to Fly.io (needs Fly CLI and Docker).
 
+  Once the app exists, add a `FLY_API_TOKEN` repository secret and
+  `.github/workflows/deploy-worker.yml` deploys on every push to `main` that
+  touches worker code. To deploy by hand:
+
   ```powershell
   fly launch --no-deploy --name jobscout-worker-staging
   fly secrets import < .env.staging
