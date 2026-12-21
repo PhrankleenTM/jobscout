@@ -1666,7 +1666,11 @@ function Scout() {
                       <summary>Interview practice</summary>
                       {interview.job !== job.id || (!interview.busy && interview.questions.length === 0) ? (
                         <button type="button" onClick={() => void startInterview(job)} disabled={interview.busy && interview.job === job.id}>
-                          {interview.busy && interview.job === job.id ? "Writing questions..." : "Get likely questions"}
+                          {interview.busy && interview.job === job.id ? (
+                            <span className="btn-busy" aria-busy="true"><Loader size={13} />Writing questions...</span>
+                          ) : (
+                            "Get likely questions"
+                          )}
                         </button>
                       ) : null}
                       {interview.job === job.id && interview.questions.length > 0 && (
@@ -1683,7 +1687,11 @@ function Scout() {
                             <>
                               <textarea value={interview.answer} onChange={(e) => setInterview((all) => ({ ...all, answer: e.target.value }))} placeholder="Your answer, in your own words..." />
                               <button type="button" onClick={() => void checkInterviewAnswer(job)} disabled={interview.busy || !interview.answer.trim()}>
-                                {interview.busy ? "Checking..." : "Get feedback"}
+                                {interview.busy ? (
+                                  <span className="btn-busy" aria-busy="true"><Loader size={13} />Checking...</span>
+                                ) : (
+                                  "Get feedback"
+                                )}
                               </button>
                             </>
                           )}
