@@ -7,7 +7,7 @@ import Loader from "./Loader";
 import BrandMark from "./BrandMark";
 import CountUp from "./CountUp";
 import { PasswordInput } from "./PasswordInput";
-import { api, EMPTY_PREFS, type ApplicationSummary, type ApplyTask, type Billing, type Channel, type EmailSender, type FoundJob, type Integration, type OnboardingState, type Question, type ScanStatus, type Settings, type SourceInfo, type XAccount } from "./api";
+import { api, EMPTY_PREFS, type ApiToken, type ApplicationSummary, type ApplyTask, type Billing, type Channel, type EmailSender, type FoundJob, type Integration, type OnboardingState, type Question, type ScanStatus, type Settings, type SourceInfo, type XAccount } from "./api";
 import { classifyApplyLink, type ApplyKind } from "../functions/api/lib/apply-kind";
 import { authClient, authBaseUrl } from "./auth";
 import { checkJob, lagosDate, MAX_AGE_DAYS } from "./rules";
@@ -328,6 +328,9 @@ function Scout() {
   const [billing, setBilling] = useState<Billing | null>(null);
   const [billingBusy, setBillingBusy] = useState(false);
   const [billingError, setBillingError] = useState("");
+  const [apiTokens, setApiTokens] = useState<ApiToken[]>([]);
+  const [freshToken, setFreshToken] = useState("");
+  const [tokenBusy, setTokenBusy] = useState(false);
   const [emailSender, setEmailSender] = useState<EmailSender | null>(null);
   const [emailBusy, setEmailBusy] = useState(false);
   const [emailMessage, setEmailMessage] = useState("");
@@ -522,6 +525,21 @@ function Scout() {
     };
   }, []);
 
+  useEffect(() => {
+    let alive = true;
+    api
+      .tokens()
+      .then((found) => {
+        if (alive) setApiTokens(found.tokens);
+      })
+      .catch(() => {
+        // An older API has no token route. Leave the section empty.
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   // Paystack sends the browser back with a reference. Confirm it here so the
   // plan is active even before the webhook arrives.
   useEffect(() => {
@@ -577,6 +595,28 @@ function Scout() {
       setBillingError(e instanceof Error ? e.message : "The plan could not be cancelled.");
     } finally {
       setBillingBusy(false);
+    }
+  };
+
+  const createToken = async () => {
+    setTokenBusy(true);
+    try {
+      const { token, apiToken } = await api.createToken("Browser extension");
+      setFreshToken(token);
+      setApiTokens((all) => [apiToken, ...all]);
+    } catch (e) {
+      setBillingError(e instanceof Error ? e.message : "The token could not be created.");
+    } finally {
+      setTokenBusy(false);
+    }
+  };
+
+  const revokeToken = async (tokenId: string) => {
+    try {
+      await api.revokeToken(tokenId);
+      setApiTokens((all) => all.filter((token) => token.id !== tokenId));
+    } catch (e) {
+      setBillingError(e instanceof Error ? e.message : "The token could not be revoked.");
     }
   };
 
@@ -2034,6 +2074,30 @@ function Scout() {
                 <p className="hint">Your plan is not loaded yet.</p>
               )}
               {billingError && <p className="error" role="alert">{billingError}</p>}
+            </Card>
+            <Card icon="link" title="Browser extension" sub="Clip the job you are looking at into Job Scout. Create a token and paste it into the extension once.">
+              {apiTokens.length > 0 && (
+                <ul className="token-list">
+                  {apiTokens.map((token) => (
+                    <li key={token.id}>
+                      <span>
+                        {token.name}
+                        <span className="hint"> · {token.last_used_at ? `last used ${new Date(token.last_used_at).toLocaleDateString()}` : "never used"}</span>
+                      </span>
+                      <button type="button" className="link" onClick={() => void revokeToken(token.id)}>Revoke</button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {freshToken && (
+                <div className="token-fresh">
+                  <p className="hint">Copy this now. It is shown only once.</p>
+                  <code>{freshToken}</code>
+                </div>
+              )}
+              <button type="button" onClick={() => void createToken()} disabled={tokenBusy}>
+                {tokenBusy ? "Creating..." : "Create extension token"}
+              </button>
             </Card>
             <Card icon="About me" title="Your data" sub="Download everything we store, or delete your account for good.">
               <div className="two actions">

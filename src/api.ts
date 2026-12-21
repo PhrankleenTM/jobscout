@@ -252,6 +252,13 @@ export interface OnboardingState {
   has_cv: boolean;
 }
 
+export interface ApiToken {
+  id: string;
+  name: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
 export interface Billing {
   plan_id: string;
   provider: string;
@@ -341,6 +348,17 @@ export const api = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ reference }),
     }),
+
+  tokens: () => request<{ tokens: ApiToken[] }>("/api/tokens"),
+
+  createToken: (name: string) =>
+    request<{ token: string; apiToken: ApiToken }>("/api/tokens", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name }),
+    }),
+
+  revokeToken: (tokenId: string) => request<{ ok: true }>(`/api/tokens/${tokenId}`, { method: "DELETE" }),
 
   adminOverview: () => request<AdminOverview>("/api/admin/overview"),
 

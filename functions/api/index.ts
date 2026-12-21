@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
@@ -7,6 +7,7 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { attachDatabasePool } from "@neon/functions";
 import { answerKey } from "./lib/answers";
 import { atsScore, flattenText } from "./lib/ats";
+import { hashApiToken, newApiToken } from "./lib/tokens";
 import {
   disableSubscription,
   ensurePlan,
@@ -53,7 +54,7 @@ function corsHeaders(origin: string | undefined): Record<string, string> {
     "Access-Control-Max-Age": "600",
     Vary: "Origin",
   };
-  if (origin && ORIGINS.includes(origin)) headers["Access-Control-Allow-Origin"] = origin;
+  if (origin && (ORIGINS.includes(origin) || origin.startsWith("chrome-extension://"))) headers["Access-Control-Allow-Origin"] = origin;
   return headers;
 }
 
@@ -94,8 +95,21 @@ function day(value: unknown): string | null {
 
 async function authenticate(header: string | undefined): Promise<Claims | null> {
   if (!header?.toLowerCase().startsWith("bearer ")) return null;
+  const token = header.slice(7).trim();
+  // A personal API token, used by the browser extension. Only its hash is stored.
+  if (token.startsWith("js_")) {
+    const hash = hashApiToken(token);
+    const row = await pool.query<{ user_id: string }>(
+      "select user_id from api_tokens where token_hash = $1 and revoked_at is null",
+      [hash],
+    );
+    const userId = row.rows[0]?.user_id;
+    if (!userId) return null;
+    pool.query("update api_tokens set last_used_at = now() where token_hash = $1", [hash]).catch(() => {});
+    return { sub: userId };
+  }
   try {
-    const { payload } = await jwtVerify(header.slice(7), jwks, { issuer });
+    const { payload } = await jwtVerify(token, jwks, { issuer });
     if (typeof payload.sub !== "string" || !payload.sub) return null;
     return { sub: payload.sub, email: typeof payload.email === "string" ? payload.email : undefined };
   } catch {
@@ -1019,6 +1033,66 @@ app.delete("/api/cv", async (c) => {
     await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: current.object_key })).catch(() => {});
   }
   return c.json({ ok: true });
+});
+
+// Personal API tokens for the browser extension -----------------------------
+app.get("/api/tokens", async (c) => {
+  const id = c.get("claims").sub;
+  const rows = await pool.query(
+    "select id, name, created_at, last_used_at from api_tokens where user_id = $1 and revoked_at is null order by created_at desc",
+    [id],
+  );
+  return c.json({ tokens: rows.rows });
+});
+
+app.post("/api/tokens", async (c) => {
+  const id = c.get("claims").sub;
+  const body = await c.req.json<{ name?: string }>().catch(() => null);
+  const name = (body?.name ?? "Browser extension").trim().slice(0, 60) || "Browser extension";
+  const token = newApiToken();
+  const row = await pool.query(
+    "insert into api_tokens (user_id, name, token_hash) values ($1, $2, $3) returning id, name, created_at, last_used_at",
+    [id, name, hashApiToken(token)],
+  );
+  // The raw token is shown once and never stored.
+  return c.json({ token, apiToken: row.rows[0] });
+});
+
+app.delete("/api/tokens/:tokenId", async (c) => {
+  const id = c.get("claims").sub;
+  await pool.query("update api_tokens set revoked_at = now() where id::text = $1 and user_id = $2", [c.req.param("tokenId"), id]);
+  return c.json({ ok: true });
+});
+
+// The extension saves the job the user is looking at.
+app.post("/api/jobs/clip", async (c) => {
+  const id = c.get("claims").sub;
+  const body = await c.req
+    .json<{ url?: string; title?: string; company?: string; location?: string; description?: string }>()
+    .catch(() => null);
+  const url = body?.url?.trim();
+  const title = body?.title?.trim();
+  if (!url || !/^https?:\/\//i.test(url) || !title) return c.json({ error: "Expected a job URL and title." }, 400);
+  const description = (body?.description ?? "").trim().slice(0, 20_000) || title;
+  const fingerprint = createHash("sha256").update(`clip|${url.replace(/[?#].*$/, "")}`).digest("hex");
+
+  const row = await withUser(id, (db) =>
+    db.query(
+      `insert into jobs (user_id, source, source_url, title, company, location, description,
+                         apply_url, apply_method, fingerprint, status)
+       values ($1, 'extension', $2, $3, $4, $5, $6, $2, 'unknown', $7, 'review')
+       on conflict (user_id, fingerprint) do update set
+         title = excluded.title,
+         company = excluded.company,
+         location = coalesce(excluded.location, jobs.location),
+         description = excluded.description,
+         apply_url = excluded.apply_url,
+         updated_at = now()
+       returning id, title, company, status`,
+      [id, url, title, body?.company?.trim() || "Unknown employer", body?.location?.trim() || null, description, fingerprint],
+    ),
+  );
+  return c.json({ job: row.rows[0] });
 });
 
 app.get("/api/jobs", async (c) => {

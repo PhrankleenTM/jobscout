@@ -274,6 +274,12 @@ textarea { resize:vertical }
 .funnel-step span { color:var(--muted); font-size:11px; text-transform:capitalize }
 .funnel-response { border-color:var(--accent); background:var(--soft) }
 .funnel-response b, .funnel-response span { color:var(--accent) }
+
+/* Extension tokens */
+.token-list { list-style:none; margin:0 0 8px; padding:0; display:flex; flex-direction:column; gap:6px }
+.token-list li { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:7px 10px; border:1px solid var(--line); border-radius:8px }
+.token-fresh { display:flex; flex-direction:column; gap:4px; margin-bottom:8px }
+.token-fresh code { display:block; padding:8px 10px; border:1px dashed var(--accent); border-radius:8px; background:var(--soft); word-break:break-all; font-size:12px }
 .add { display:flex; gap:6px }
 .add button { background:var(--soft); color:var(--accent); border:1px solid transparent; border-radius:8px; padding:0 14px; font-weight:600 }
 

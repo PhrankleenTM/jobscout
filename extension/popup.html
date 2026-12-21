@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Save to Job Scout</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { width: 330px; margin: 0; padding: 14px; font: 13px/1.45 system-ui, sans-serif; }
+      h1 { font-size: 14px; margin: 0 0 10px; }
+      label { display: block; margin: 0 0 8px; }
+      label span { display: block; font-size: 11px; opacity: .7; margin-bottom: 3px; }
+      input, textarea {
+        width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #c9ccd4;
+        border-radius: 6px; font: inherit; background: transparent; color: inherit;
+      }
+      textarea { min-height: 70px; resize: vertical; }
+      button {
+        width: 100%; padding: 8px; border: 0; border-radius: 7px; background: #4338e0;
+        color: #fff; font: inherit; font-weight: 600; cursor: pointer;
+      }
+      button:disabled { opacity: .6; cursor: default; }
+      #status { min-height: 18px; font-size: 12px; margin-top: 6px; }
+      details { margin-top: 10px; }
+      summary { cursor: pointer; font-size: 12px; opacity: .75; }
+    </style>
+  </head>
+  <body>
+    <h1>Save this job to Job Scout</h1>
+    <label><span>Title</span><input id="title" /></label>
+    <label><span>Company</span><input id="company" /></label>
+    <label><span>Location</span><input id="location" /></label>
+    <label><span>Description</span><textarea id="description"></textarea></label>
+    <input id="url" type="hidden" />
+    <button id="save" type="button">Save to Job Scout</button>
+    <div id="status" role="status"></div>
+    <details>
+      <summary>Extension settings</summary>
+      <label><span>API address</span><input id="apiUrl" /></label>
+      <label><span>Token (from Settings, Browser extension)</span><input id="token" type="password" autocomplete="off" /></label>
+    </details>
+    <script src="popup.js"></script>
+  </body>
+</html>

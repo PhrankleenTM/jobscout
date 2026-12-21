@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Job Scout clipper",
+  "version": "0.1.0",
+  "description": "Save the job you are looking at to Job Scout.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Save to Job Scout"
+  }
+}
