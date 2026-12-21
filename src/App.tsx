@@ -7,7 +7,7 @@ import Loader from "./Loader";
 import BrandMark from "./BrandMark";
 import CountUp from "./CountUp";
 import { PasswordInput } from "./PasswordInput";
-import { api, EMPTY_PREFS, type ApiToken, type ApplicationSummary, type ApplyTask, type Billing, type Channel, type EmailSender, type FoundJob, type Integration, type OnboardingState, type Question, type ScanStatus, type Settings, type SourceInfo, type XAccount } from "./api";
+import { api, EMPTY_PREFS, type ApiToken, type ApplicationSummary, type ApplyTask, type Billing, type Channel, type EmailSender, type FoundJob, type Integration, type InterviewFeedback, type OnboardingState, type Question, type ScanStatus, type Settings, type SourceInfo, type XAccount } from "./api";
 import { classifyApplyLink, type ApplyKind } from "../functions/api/lib/apply-kind";
 import { authClient, authBaseUrl } from "./auth";
 import { checkJob, lagosDate, MAX_AGE_DAYS } from "./rules";
@@ -336,6 +336,15 @@ function Scout() {
   const [emailMessage, setEmailMessage] = useState("");
   const [jobNotes, setJobNotes] = useState<Record<string, { kind: "email" | "cv" | "error" | "ok"; message: string }>>({});
   const [openJob, setOpenJob] = useState<string | null>(null);
+  // Only one job is open at a time, so one practice state is enough.
+  const [interview, setInterview] = useState<{ job: string; questions: string[]; question: string; answer: string; feedback: InterviewFeedback | null; busy: boolean }>({
+    job: "",
+    questions: [],
+    question: "",
+    answer: "",
+    feedback: null,
+    busy: false,
+  });
   const [openApp, setOpenApp] = useState<string | null>(null);
   const [googleLinked, setGoogleLinked] = useState(() => new URLSearchParams(window.location.search).get("linked") === "google");
   const [linkBusy, setLinkBusy] = useState(false);
@@ -943,6 +952,29 @@ function Scout() {
       setJobs(before);
       noteJob(job.id, "error", "Your feedback could not be saved. Try again.");
       return false;
+    }
+  };
+
+  const startInterview = async (job: FoundJob) => {
+    setInterview({ job: job.id, questions: [], question: "", answer: "", feedback: null, busy: true });
+    try {
+      const { questions } = await api.interviewQuestions(job.id);
+      setInterview((all) => (all.job === job.id ? { ...all, questions, busy: false } : all));
+    } catch (e) {
+      setInterview((all) => ({ ...all, busy: false }));
+      noteJob(job.id, "error", e instanceof Error ? e.message : "The questions could not be written.");
+    }
+  };
+
+  const checkInterviewAnswer = async (job: FoundJob) => {
+    if (!interview.question || !interview.answer.trim()) return;
+    setInterview((all) => ({ ...all, busy: true, feedback: null }));
+    try {
+      const { feedback } = await api.interviewFeedback(job.id, interview.question, interview.answer);
+      setInterview((all) => ({ ...all, feedback, busy: false }));
+    } catch (e) {
+      setInterview((all) => ({ ...all, busy: false }));
+      noteJob(job.id, "error", e instanceof Error ? e.message : "The feedback could not be written.");
     }
   };
 
@@ -1630,6 +1662,51 @@ function Scout() {
                         )}
                       </div>
                     )}
+                    <details className="interview">
+                      <summary>Interview practice</summary>
+                      {interview.job !== job.id || (!interview.busy && interview.questions.length === 0) ? (
+                        <button type="button" onClick={() => void startInterview(job)} disabled={interview.busy && interview.job === job.id}>
+                          {interview.busy && interview.job === job.id ? "Writing questions..." : "Get likely questions"}
+                        </button>
+                      ) : null}
+                      {interview.job === job.id && interview.questions.length > 0 && (
+                        <>
+                          <p className="hint">Pick a question, write your answer, then ask for feedback.</p>
+                          <div className="chips">
+                            {interview.questions.map((q) => (
+                              <button type="button" key={q} className="chip" aria-pressed={interview.question === q} onClick={() => setInterview((all) => ({ ...all, question: q, feedback: null }))}>
+                                {q}
+                              </button>
+                            ))}
+                          </div>
+                          {interview.question && (
+                            <>
+                              <textarea value={interview.answer} onChange={(e) => setInterview((all) => ({ ...all, answer: e.target.value }))} placeholder="Your answer, in your own words..." />
+                              <button type="button" onClick={() => void checkInterviewAnswer(job)} disabled={interview.busy || !interview.answer.trim()}>
+                                {interview.busy ? "Checking..." : "Get feedback"}
+                              </button>
+                            </>
+                          )}
+                          {interview.feedback && (
+                            <div className="interview-feedback">
+                              <p><b>Score {interview.feedback.score}/100</b></p>
+                              {interview.feedback.strengths.length > 0 && <p className="ok">Strong: {interview.feedback.strengths.join(" ")}</p>}
+                              {interview.feedback.improvements.length > 0 && (
+                                <ul>
+                                  {interview.feedback.improvements.map((item) => <li key={item}>{item}</li>)}
+                                </ul>
+                              )}
+                              {interview.feedback.example && (
+                                <details>
+                                  <summary>A stronger answer</summary>
+                                  <p>{interview.feedback.example}</p>
+                                </details>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </details>
                       {jobNotes[job.id] && renderJobNote(job)}
                     </div>
                   </div>

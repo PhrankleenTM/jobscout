@@ -259,6 +259,13 @@ export interface ApiToken {
   last_used_at: string | null;
 }
 
+export interface InterviewFeedback {
+  score: number;
+  strengths: string[];
+  improvements: string[];
+  example: string;
+}
+
 export interface Billing {
   plan_id: string;
   provider: string;
@@ -359,6 +366,20 @@ export const api = {
     }),
 
   revokeToken: (tokenId: string) => request<{ ok: true }>(`/api/tokens/${tokenId}`, { method: "DELETE" }),
+
+  interviewQuestions: (jobId: string) =>
+    request<{ questions: string[] }>("/api/interview/questions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jobId }),
+    }),
+
+  interviewFeedback: (jobId: string, question: string, answer: string) =>
+    request<{ feedback: InterviewFeedback }>("/api/interview/feedback", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jobId, question, answer }),
+    }),
 
   adminOverview: () => request<AdminOverview>("/api/admin/overview"),
 
