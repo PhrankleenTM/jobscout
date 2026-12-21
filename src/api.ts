@@ -120,6 +120,12 @@ export interface Question {
   company: string | null;
 }
 
+export interface AtsResult {
+  score: number;
+  matched: string[];
+  missing: string[];
+}
+
 export interface FoundJob {
   id: string;
   source: string;
@@ -145,6 +151,7 @@ export interface FoundJob {
   email_subject: string | null;
   email_body: string | null;
   cv_file_id: string | null;
+  ats: AtsResult | null;
   apply_method: string;
   apply_email: string | null;
   apply_url: string | null;

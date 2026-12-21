@@ -6,6 +6,7 @@ import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } fro
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { attachDatabasePool } from "@neon/functions";
 import { answerKey } from "./lib/answers";
+import { atsScore, flattenText } from "./lib/ats";
 import {
   disableSubscription,
   ensurePlan,
@@ -1029,7 +1030,7 @@ app.get("/api/jobs", async (c) => {
               j.apply_method, j.apply_email, j.apply_url, j.found_at,
               f.verdict as feedback_verdict, f.reasons as feedback_reasons, f.note as feedback_note,
               a.id as application_id, a.status as application_status, a.error as application_error,
-              a.cover_letter, a.email_subject, a.email_body, a.cv_file_id
+              a.cover_letter, a.email_subject, a.email_body, a.cv_file_id, a.cv->'ats' as ats
        from jobs j
        left join feedback f on f.job_id = j.id and f.user_id = j.user_id
        left join applications a on a.job_id = j.id and a.user_id = j.user_id
@@ -1115,6 +1116,7 @@ app.post("/api/applications/prepare", async (c) => {
 
   let draft;
   let truth;
+  let ats;
   let pdf: Buffer;
   const first = await reserveAiCall(pool, id, "ai_tailor");
   if (!first.allowed) return c.json({ error: first.reason ?? "The AI is busy right now." }, 429);
@@ -1135,6 +1137,10 @@ app.post("/api/applications/prepare", async (c) => {
       draft.emailSubject = "";
       draft.emailBody = "";
     }
+    ats = atsScore(
+      `${input.title} ${input.description}`,
+      flattenText({ cv: draft.cv, coverLetter: draft.coverLetter, emailBody: draft.emailBody }),
+    );
     pdf = await renderCv(draft, loaded.prefs);
   } catch (error) {
     await releaseAiCall(pool, second.reservationId);
@@ -1171,7 +1177,7 @@ app.post("/api/applications/prepare", async (c) => {
       [
         id,
         input.id,
-        JSON.stringify({ ...draft.cv, truth }),
+        JSON.stringify({ ...draft.cv, truth, ats }),
         file.rows[0].id,
         draft.coverLetter,
         input.applyEmail,
@@ -1197,7 +1203,7 @@ app.post("/api/applications/prepare", async (c) => {
     ).catch((error) => console.warn("telegram notify failed", error));
   }
 
-  return c.json({ application: { ...application, cover_letter: draft.coverLetter, email_subject: draft.emailSubject, email_body: draft.emailBody }, truth });
+  return c.json({ application: { ...application, cover_letter: draft.coverLetter, email_subject: draft.emailSubject, email_body: draft.emailBody }, truth, ats });
 });
 
 app.get("/api/cv-url/:fileId", async (c) => {

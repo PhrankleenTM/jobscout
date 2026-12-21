@@ -1535,6 +1535,23 @@ function Scout() {
                         ) : (
                           <p className="ok">Checked against your CV. Ready for your review.</p>
                         )}
+                        {job.ats && (
+                          <div className="ats">
+                            <div className="ats-head">
+                              <b>ATS match {job.ats.score}%</b>
+                              <span className="ats-bar" aria-hidden="true">
+                                <span style={{ width: `${job.ats.score}%` }} />
+                              </span>
+                            </div>
+                            {job.ats.missing.length > 0 ? (
+                              <p className="hint">
+                                In the advert but not the draft (add only if true): {job.ats.missing.slice(0, 8).join(", ")}
+                              </p>
+                            ) : (
+                              <p className="hint">Every important keyword from the advert appears in the draft.</p>
+                            )}
+                          </div>
+                        )}
                         {job.cover_letter && (
                           <details>
                             <summary>Cover letter</summary>
