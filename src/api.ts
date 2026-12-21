@@ -251,6 +251,7 @@ export interface Billing {
   status: string;
   current_period_end: string | null;
   trial_ends_at: string | null;
+  cancel_at_period_end?: boolean;
   plan_name: string;
   price_naira: number;
   limits: Record<string, number | boolean>;
@@ -326,6 +327,13 @@ export const api = {
     }),
 
   cancelPlan: () => request<{ subscription: { plan_id: string; status: string } }>("/api/billing/cancel", { method: "POST" }),
+
+  verifyPayment: (reference: string) =>
+    request<{ ok: true; billing: Billing | null }>("/api/billing/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reference }),
+    }),
 
   adminOverview: () => request<AdminOverview>("/api/admin/overview"),
 

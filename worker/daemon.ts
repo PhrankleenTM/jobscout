@@ -42,6 +42,8 @@ async function schedule(): Promise<void> {
       const result = await db.query<{ count: number }>("select queue.schedule_daily_scans() as count");
       const count = result.rows[0]?.count ?? 0;
       if (count > 0) console.log(`Scheduled ${count} daily scan(s).`);
+      const dropped = await db.query<{ count: number }>("select downgrade_expired_subscriptions() as count");
+      if ((dropped.rows[0]?.count ?? 0) > 0) console.log(`Downgraded ${dropped.rows[0].count} expired plan(s).`);
     } finally {
       await db.query("select pg_advisory_unlock(hashtext('job-scout-scheduler'))");
     }

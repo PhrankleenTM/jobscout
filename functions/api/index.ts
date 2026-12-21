@@ -6,7 +6,17 @@ import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } fro
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { attachDatabasePool } from "@neon/functions";
 import { answerKey } from "./lib/answers";
-import { paystackEventId, verifyPaystackSignature, type PaystackEvent } from "./lib/paystack";
+import {
+  disableSubscription,
+  ensurePlan,
+  paystackChargeSucceeded,
+  paystackEventId,
+  paystackPeriodEnd,
+  paystackPlanId,
+  verifyPaystackSignature,
+  verifyTransaction,
+  type PaystackEvent,
+} from "./lib/paystack";
 import { cvFileName, renderCv } from "./lib/pdf";
 import { loadGmail, loadSmtp, sendForUser, NoEmailSenderError } from "./lib/email";
 import { verifySmtp, type SmtpConfig } from "./lib/smtp";
@@ -118,6 +128,137 @@ async function withUser<T>(userId: string, fn: (db: PoolClient) => Promise<T>): 
     throw error;
   } finally {
     db.release();
+  }
+}
+
+/** The monthly Paystack plan code, created on first use so a secret key is
+ *  the only setup needed. Cached for the life of the function. */
+let cachedPlan: { amountNaira: number; code: string } | null = null;
+
+interface PaystackPayment {
+  userId: string;
+  reference: string;
+  planId: string;
+  periodEnd: Date;
+  subscriptionCode?: string | null;
+  emailToken?: string | null;
+}
+
+/** Applies a successful Paystack payment to a user's subscription. */
+async function activatePaystackPayment(payment: PaystackPayment): Promise<void> {
+  await withUser(payment.userId, async (db) => {
+    const known = await db.query<{ id: string }>("select id from plans where id = $1", [payment.planId]);
+    const planId = known.rows[0]?.id ?? "pro";
+    await db.query(
+      `update subscriptions set
+         plan_id = $2, provider = 'paystack', status = 'active',
+         provider_ref = coalesce($3, provider_ref),
+         provider_subscription_code = coalesce($4, provider_subscription_code),
+         provider_email_token = coalesce($5, provider_email_token),
+         current_period_end = $6, cancel_at_period_end = false, last_payment_at = now(),
+         updated_at = now()
+       where user_id = $1`,
+      [payment.userId, planId, payment.reference, payment.subscriptionCode ?? null, payment.emailToken ?? null, payment.periodEnd],
+    );
+    await db.query(
+      "insert into notifications (user_id, kind, title, body, status, sent_at) values ($1, 'billing', 'Payment received', 'Your Job Scout plan is active.', 'sent', now())",
+      [payment.userId],
+    );
+  });
+}
+
+/** The user behind an event, from metadata, a stored reference or the paying email. */
+async function paystackUserId(event: PaystackEvent): Promise<string | null> {
+  const fromMetadata = event.data?.metadata?.user_id;
+  if (fromMetadata) return fromMetadata;
+  const ref = event.data?.reference ?? event.data?.subscription_code;
+  if (ref) {
+    const lookup = await pool.query<{ user_id: string | null }>("select user_for_billing_ref($1) as user_id", [ref]);
+    if (lookup.rows[0]?.user_id) return lookup.rows[0].user_id;
+  }
+  const email = event.data?.customer?.email;
+  if (email) {
+    const lookup = await pool.query<{ user_id: string | null }>("select user_for_billing_email($1) as user_id", [email]);
+    if (lookup.rows[0]?.user_id) return lookup.rows[0].user_id;
+  }
+  return null;
+}
+
+async function noteBilling(userId: string, title: string, body: string): Promise<void> {
+  await withUser(userId, (db) =>
+    db.query(
+      "insert into notifications (user_id, kind, title, body, status, sent_at) values ($1, 'billing', $2, $3, 'sent', now())",
+      [userId, title, body],
+    ),
+  );
+}
+
+/** Handles one verified Paystack event. Throws so a failure can be retried. */
+async function handlePaystackEvent(event: PaystackEvent): Promise<void> {
+  const type = event.event ?? "";
+
+  if (paystackChargeSucceeded(event)) {
+    const userId = await paystackUserId(event);
+    if (!userId) {
+      console.warn("Paystack charge with no matching user", event.data?.reference);
+      return;
+    }
+    await activatePaystackPayment({
+      userId,
+      reference: String(event.data?.reference ?? "unknown"),
+      planId: paystackPlanId(event) ?? "pro",
+      periodEnd: paystackPeriodEnd(event) ?? new Date(Date.now() + 30 * 86_400_000),
+      subscriptionCode: event.data?.subscription_code ?? null,
+      emailToken: event.data?.email_token ?? null,
+    });
+    return;
+  }
+
+  if (type === "subscription.create") {
+    const userId = await paystackUserId(event);
+    if (!userId) return;
+    await withUser(userId, (db) =>
+      db.query(
+        `update subscriptions set
+           provider = 'paystack', status = 'active', cancel_at_period_end = false,
+           provider_subscription_code = coalesce($2, provider_subscription_code),
+           provider_email_token = coalesce($3, provider_email_token),
+           current_period_end = coalesce($4, current_period_end),
+           updated_at = now()
+         where user_id = $1`,
+        [userId, event.data?.subscription_code ?? null, event.data?.email_token ?? null, paystackPeriodEnd(event)],
+      ),
+    );
+    return;
+  }
+
+  if (type === "invoice.payment_failed") {
+    const userId = await paystackUserId(event);
+    if (!userId) return;
+    await withUser(userId, (db) =>
+      db.query("update subscriptions set status = 'past_due', updated_at = now() where user_id = $1", [userId]),
+    );
+    await noteBilling(userId, "Payment failed", "Your last payment failed. Update your card on Paystack to keep Pro.");
+    return;
+  }
+
+  if (type === "subscription.not_renew") {
+    const userId = await paystackUserId(event);
+    if (!userId) return;
+    await withUser(userId, (db) =>
+      db.query("update subscriptions set cancel_at_period_end = true, updated_at = now() where user_id = $1", [userId]),
+    );
+    await noteBilling(userId, "Plan ending", "Your plan will end at the close of this paid period.");
+    return;
+  }
+
+  if (type === "subscription.disable") {
+    const userId = await paystackUserId(event);
+    if (!userId) return;
+    await withUser(userId, (db) =>
+      db.query("update subscriptions set status = 'canceled', cancel_at_period_end = true, updated_at = now() where user_id = $1", [userId]),
+    );
+    await noteBilling(userId, "Plan cancelled", "Your plan is cancelled. Pro stays on until the paid period ends.");
   }
 }
 
@@ -298,7 +439,7 @@ app.get("/api/billing", async (c) => {
   const id = c.get("claims").sub;
   const row = await withUser(id, (db) =>
     db.query(
-      `select s.plan_id, s.provider, s.status, s.current_period_end, s.trial_ends_at,
+      `select s.plan_id, s.provider, s.status, s.current_period_end, s.trial_ends_at, s.cancel_at_period_end,
               p.name as plan_name, p.price_naira, p.limits
        from subscriptions s join plans p on p.id = s.plan_id
        where s.user_id = $1`,
@@ -314,9 +455,8 @@ app.post("/api/billing/checkout", async (c) => {
   const body = await c.req.json<{ planId?: string }>().catch(() => null);
   const planId = body?.planId ?? "pro";
   const secret = process.env.PAYSTACK_SECRET_KEY;
-  const planCode = process.env.PAYSTACK_PLAN_PRO;
   const email = claims.email ?? "";
-  if (!secret || !planCode) return c.json({ error: "Billing is not set up yet." }, 503);
+  if (!secret) return c.json({ error: "Billing is not set up yet." }, 503);
   if (!email) return c.json({ error: "Your account needs an email address first." }, 400);
 
   const plan = await withUser(id, async (db) => {
@@ -327,6 +467,15 @@ app.post("/api/billing/checkout", async (c) => {
 
   const origin = (process.env.APP_PUBLIC_URL ?? ORIGINS[0] ?? "").replace(/\/+$/, "");
   try {
+    // One paid plan, so its Paystack code is created the first time it is needed.
+    const planCode =
+      process.env.PAYSTACK_PLAN_PRO ??
+      (cachedPlan?.amountNaira === plan.price_naira
+        ? cachedPlan.code
+        : (cachedPlan = {
+            amountNaira: plan.price_naira,
+            code: await ensurePlan(secret, { name: "Job Scout Pro", amountNaira: plan.price_naira }),
+          }).code);
     const res = await fetch("https://api.paystack.co/transaction/initialize", {
       method: "POST",
       headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
@@ -362,16 +511,80 @@ app.post("/api/billing/checkout", async (c) => {
 
 app.post("/api/billing/cancel", async (c) => {
   const id = c.get("claims").sub;
+  const secret = process.env.PAYSTACK_SECRET_KEY;
+  const current = await withUser(id, async (db) => {
+    const found = await db.query(
+      `select plan_id, provider, status, provider_subscription_code, provider_email_token, current_period_end
+       from subscriptions where user_id = $1`,
+      [id],
+    );
+    return found.rows[0] ?? null;
+  });
+  if (!current || current.status !== "active") return c.json({ error: "There is no active plan to cancel." }, 400);
+
+  // Stop Paystack charging first. If that fails, keep the plan rather than
+  // telling the user it is cancelled while the card keeps getting billed.
+  if (current.provider === "paystack" && current.provider_subscription_code && current.provider_email_token) {
+    if (!secret) return c.json({ error: "Billing is not set up yet." }, 503);
+    try {
+      await disableSubscription(secret, current.provider_subscription_code, current.provider_email_token);
+    } catch (error) {
+      console.error("paystack cancel failed", error);
+      return c.json({ error: "Paystack could not cancel it. Try again in a minute." }, 502);
+    }
+  }
+
   const row = await withUser(id, async (db) => {
     const updated = await db.query(
-      `update subscriptions set status = 'canceled', updated_at = now()
-       where user_id = $1 and status = 'active' returning plan_id, status, current_period_end`,
+      `update subscriptions set status = 'canceled', cancel_at_period_end = true, updated_at = now()
+       where user_id = $1 and status = 'active'
+       returning plan_id, status, current_period_end, cancel_at_period_end`,
       [id],
     );
     return updated.rows[0] ?? null;
   });
   if (!row) return c.json({ error: "There is no active plan to cancel." }, 400);
   return c.json({ subscription: row });
+});
+
+// The payment page redirects back before the webhook may have arrived, so the
+// app confirms the reference itself and activates the plan right away.
+app.post("/api/billing/verify", async (c) => {
+  const id = c.get("claims").sub;
+  const body = await c.req.json<{ reference?: string }>().catch(() => null);
+  const reference = body?.reference?.trim();
+  if (!reference) return c.json({ error: "Expected a payment reference." }, 400);
+  const secret = process.env.PAYSTACK_SECRET_KEY;
+  if (!secret) return c.json({ error: "Billing is not set up yet." }, 503);
+
+  try {
+    const tx = await verifyTransaction(secret, reference);
+    if (tx.status !== "success") return c.json({ error: "That payment is not complete yet." }, 409);
+    if (tx.metadata?.user_id && tx.metadata.user_id !== id) {
+      return c.json({ error: "That payment belongs to another account." }, 403);
+    }
+    await activatePaystackPayment({
+      userId: id,
+      reference,
+      planId: paystackPlanId({ data: tx }) ?? "pro",
+      periodEnd: paystackPeriodEnd({ data: tx }) ?? new Date(Date.now() + 30 * 86_400_000),
+      subscriptionCode: tx.subscription_code ?? null,
+    });
+  } catch (error) {
+    console.error("paystack verify failed", error);
+    return c.json({ error: "That payment could not be confirmed yet. Try again in a minute." }, 502);
+  }
+
+  const row = await withUser(id, (db) =>
+    db.query(
+      `select s.plan_id, s.provider, s.status, s.current_period_end, s.trial_ends_at, s.cancel_at_period_end,
+              p.name as plan_name, p.price_naira, p.limits
+       from subscriptions s join plans p on p.id = s.plan_id
+       where s.user_id = $1`,
+      [id],
+    ),
+  );
+  return c.json({ ok: true, billing: row.rows[0] ?? null });
 });
 
 app.post("/api/billing/webhook", async (c) => {
@@ -381,8 +594,12 @@ app.post("/api/billing/webhook", async (c) => {
   const signature = c.req.header("x-paystack-signature");
   if (!verifyPaystackSignature(raw, signature, secret)) return c.json({ ok: false }, 401);
 
-  const event = JSON.parse(raw) as PaystackEvent;
-  const reference = String(event.data?.reference ?? event.data?.subscription_code ?? "unknown");
+  let event: PaystackEvent;
+  try {
+    event = JSON.parse(raw) as PaystackEvent;
+  } catch {
+    return c.json({ ok: false }, 400);
+  }
   const eventId = paystackEventId(event);
 
   const fresh = await pool.query(
@@ -391,27 +608,13 @@ app.post("/api/billing/webhook", async (c) => {
   );
   if (!fresh.rows[0]) return c.json({ ok: true });
 
-  if (event.event === "charge.success") {
-    let userId = event.data?.metadata?.user_id ?? null;
-    if (!userId) {
-      const lookup = await pool.query<{ user_id: string | null }>("select user_for_billing_ref($1) as user_id", [reference]);
-      userId = lookup.rows[0]?.user_id ?? null;
-    }
-    if (userId) {
-      await withUser(userId, async (db) => {
-        await db.query(
-          `update subscriptions
-           set plan_id = 'pro', provider = 'paystack', status = 'active', provider_ref = $2,
-               current_period_end = now() + interval '30 days', updated_at = now()
-           where user_id = $1`,
-          [userId, reference],
-        );
-        await db.query(
-          "insert into notifications (user_id, kind, title, body, status, sent_at) values ($1, 'billing', 'Payment received', 'Your Job Scout plan is active.', 'sent', now())",
-          [userId],
-        );
-      });
-    }
+  try {
+    await handlePaystackEvent(event);
+  } catch (error) {
+    // Let Paystack retry a failed event instead of marking it processed forever.
+    await pool.query("delete from billing_events where id = $1", [eventId]).catch(() => {});
+    console.error("paystack webhook failed", event.event, error);
+    return c.json({ ok: false }, 500);
   }
 
   return c.json({ ok: true });

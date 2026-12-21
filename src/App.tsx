@@ -522,6 +522,38 @@ function Scout() {
     };
   }, []);
 
+  // Paystack sends the browser back with a reference. Confirm it here so the
+  // plan is active even before the webhook arrives.
+  useEffect(() => {
+    const raw = window.location.search;
+    const reference = raw.match(/[?&](?:reference|trxref)=([^&]+)/)?.[1] ?? null;
+    if (reference === null && !raw.includes("billing=done")) return;
+    let alive = true;
+    const cleanUrl = () => {
+      const url = new URL(window.location.href);
+      for (const key of ["billing", "reference", "trxref"]) url.searchParams.delete(key);
+      window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    };
+    const settle = async () => {
+      if (reference) await api.verifyPayment(decodeURIComponent(reference)).catch(() => null);
+      // The webhook can land a little later than the redirect.
+      for (let i = 0; i < 10 && alive; i++) {
+        const found = await api.billing().catch(() => null);
+        if (found?.billing && found.billing.plan_id !== "free") {
+          if (alive) setBilling(found.billing);
+          cleanUrl();
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+      if (alive) cleanUrl();
+    };
+    void settle();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const upgrade = async () => {
     setBillingError("");
     setBillingBusy(true);
@@ -1958,17 +1990,21 @@ function Scout() {
                     {billing.price_naira > 0 ? ` · ₦${billing.price_naira.toLocaleString()} per month` : " · free"}
                   </p>
                   <p className="hint">
-                    {billing.status === "canceled"
-                      ? "Cancelled. The plan runs until the end of the paid period."
-                      : billing.current_period_end
-                        ? `Renews on ${new Date(billing.current_period_end).toLocaleDateString()}`
-                        : "No renewal date."}
+                    {billing.status === "past_due"
+                      ? "The last payment failed. Update your card on Paystack to keep Pro."
+                      : billing.status === "canceled" || billing.cancel_at_period_end
+                        ? billing.current_period_end
+                          ? `Ends on ${new Date(billing.current_period_end).toLocaleDateString()}. It will not renew.`
+                          : "Cancelled. It will not renew."
+                        : billing.current_period_end
+                          ? `Renews on ${new Date(billing.current_period_end).toLocaleDateString()}`
+                          : "No renewal date."}
                   </p>
                   {billing.plan_id !== "pro" ? (
                     <button type="button" className="primary" onClick={upgrade} disabled={billingBusy}>
                       {billingBusy ? "Opening..." : "Upgrade to Pro"}
                     </button>
-                  ) : billing.status === "active" ? (
+                  ) : billing.status === "active" && !billing.cancel_at_period_end ? (
                     <button type="button" className="link" onClick={cancelPlan} disabled={billingBusy}>
                       {billingBusy ? "Working..." : "Cancel plan"}
                     </button>

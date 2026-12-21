@@ -43,8 +43,9 @@ Status as of 13 December 2026. Tick a box only when it is verified, not when it 
   fly logs
   ```
 
-- [ ] Create the Paystack Pro plan and set `PAYSTACK_PLAN_PRO`.
-- [ ] Point the Paystack webhook at `https://<api-host>/api/billing/webhook`.
+- [ ] Add `PAYSTACK_SECRET_KEY`. The Pro plan is created on Paystack at the first checkout, so `PAYSTACK_PLAN_PRO` is only an override.
+- [ ] Point the Paystack webhook at `https://<api-host>/api/billing/webhook` (renewals, cancellations and failed payments depend on it).
+- [ ] Run migration `0024_paystack_subscriptions.sql` (`npx tsx scripts/migrate.ts`).
 - [ ] Set up the sending domain with SPF, DKIM and DMARC.
 - [ ] Create the Telegram bot, set its username and webhook secret, and register the webhook.
 - [ ] Run the two-user rehearsal: sign up, onboard, scan, review, fill, approve, send, reply, upgrade, cancel, export, delete.
