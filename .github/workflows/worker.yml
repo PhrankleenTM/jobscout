@@ -1,8 +1,10 @@
 name: Worker
 
 on:
-  # The Fly.io worker runs continuously now, so the cron is off.
-  # Dispatch this by hand only as a fallback.
+  # The Fly worker runs continuously once the Fly account can keep a machine
+  # up. Until then this cron is the working path.
+  schedule:
+    - cron: "*/10 * * * *" # drains the queue, then exits
   workflow_dispatch:
 
 concurrency:
