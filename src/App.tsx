@@ -1251,6 +1251,9 @@ function Scout() {
   const sentCount = Object.keys(appCounts).length
     ? SENT_STATUSES.reduce((total, status) => total + (appCounts[status] ?? 0), 0)
     : visibleApps.length;
+  const funnelCount = (status: string) => appCounts[status] ?? visibleApps.filter((app) => app.status === status).length;
+  const responses = funnelCount("replied") + funnelCount("interview") + funnelCount("offer");
+  const responseRate = sentCount ? Math.round((responses / sentCount) * 100) : 0;
 
   const jobGroup = (job: FoundJob) => {
     const task = tasks.find((t) => t.application_id === job.application_id);
@@ -2076,6 +2079,18 @@ function Scout() {
               </div>
             ) : (
               <>
+                <div className="funnel">
+                  {SENT_STATUSES.map((status) => (
+                    <span className="funnel-step" key={status}>
+                      <b>{funnelCount(status)}</b>
+                      <span>{status}</span>
+                    </span>
+                  ))}
+                  <span className="funnel-step funnel-response">
+                    <b>{responseRate}%</b>
+                    <span>reply rate</span>
+                  </span>
+                </div>
                 {visibleApps.length === 0 && (
                   <p className="hint">Your sent applications are older than the latest list below. They are still counted.</p>
                 )}
