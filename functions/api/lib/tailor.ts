@@ -197,6 +197,22 @@ function splitParagraphs(text: string): string[] {
   return out;
 }
 
+const SIGN_OFF = /((?:best|kind|warm)\s+regards|regards|sincerely|thank you)\b\s*[,.]?\s*(.*)$/i;
+
+/** Keeps the closing phrase and the name on separate lines. */
+function tidySignOff(text: string, fullName: string): string {
+  const match = text.match(SIGN_OFF);
+  if (!match || match.index === undefined) return text;
+  const rest = match[2].trim();
+  // "Thank you for your time" is a sentence, not a sign-off.
+  if (rest && (/[.!?]/.test(rest) || rest.split(/\s+/).length > 5)) return text;
+  const before = text.slice(0, match.index).trim();
+  const phrase = match[1].replace(/\s+/g, " ").replace(/^\w/, (ch) => ch.toUpperCase());
+  const name = (rest || fullName).trim();
+  const closing = [`${phrase},`, ...(name ? [name] : [])].join("\n");
+  return before ? `${before}\n\n${closing}` : closing;
+}
+
 /** Makes sure a letter or email keeps its greeting, paragraphs and sign-off. */
 export function tidyProse(text: string, fullName: string): string {
   const paragraphs = splitParagraphs(text);
@@ -205,12 +221,10 @@ export function tidyProse(text: string, fullName: string): string {
 
   const tail = paragraphs.slice(-2).join(" ");
   const closing = /(best regards|kind regards|warm regards|regards|sincerely|thank you)\b/i;
-  if (!closing.test(tail)) {
-    paragraphs.push(fullName ? `Best regards,\n${fullName}` : "Best regards,");
-  } else if (fullName && !tail.toLowerCase().includes(fullName.toLowerCase())) {
-    const last = paragraphs.length - 1;
-    paragraphs[last] = `${paragraphs[last].replace(/[,\s]+$/, ",")} ${fullName}`.replace(/\s+/g, " ").trim();
-  }
+  if (!closing.test(tail)) paragraphs.push(`Best regards,\n${fullName}`.trim());
+
+  const last = paragraphs.length - 1;
+  paragraphs[last] = tidySignOff(paragraphs[last], fullName);
   return paragraphs.join("\n\n");
 }
 
