@@ -363,6 +363,7 @@ function Scout() {
   const [settingsError, setSettingsError] = useState("");
   const [settingsSection, setSettingsSection] = useState<"You" | "Search" | "Connections" | "Account">("You");
   const [tasks, setTasks] = useState<ApplyTask[]>([]);
+  const [taskBusy, setTaskBusy] = useState<string[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
@@ -978,6 +979,33 @@ function Scout() {
     }
   };
 
+  const requestTask = async (job: FoundJob) => {
+    setTaskBusy((all) => [...all, job.id]);
+    try {
+      const { task } = await api.createApplyTask(job.id);
+      setTasks((all) => [task, ...all.filter((t) => t.id !== task.id)]);
+    } catch (e) {
+      noteJob(job.id, "error", e instanceof Error ? e.message : "The agent could not start.");
+    } finally {
+      setTaskBusy((all) => all.filter((id) => id !== job.id));
+    }
+  };
+
+  const actOnTask = async (job: FoundJob, action: "approve" | "retry" | "skip") => {
+    const task = tasks.find((t) => t.application_id === job.application_id);
+    if (!task) return;
+    setTaskBusy((all) => [...all, job.id]);
+    try {
+      await api.updateApplyTask(task.id, action);
+      const found = await api.applyTasks();
+      setTasks(found.tasks);
+    } catch (e) {
+      noteJob(job.id, "error", e instanceof Error ? e.message : "That task could not be updated.");
+    } finally {
+      setTaskBusy((all) => all.filter((id) => id !== job.id));
+    }
+  };
+
   const prepareJob = async (job: FoundJob) => {
     if (preparing.includes(job.id)) return;
     if (!String(prefs?.baseCv ?? "").trim()) {
@@ -1229,7 +1257,7 @@ function Scout() {
       return `${kind.site ?? "That job board"} does not allow automated applications. Open it and apply yourself.`;
     }
     if (kind.key === "ats" || kind.key === "form") {
-      return `${kind.site ?? "This employer"} uses an application form. Fill it in yourself, then mark it applied.`;
+      return `${kind.site ?? "This employer"} uses an application form. Prepare the application, then let the agent fill it.`;
     }
     return "No application email was found, so this one has to be applied to by hand.";
   };
@@ -1661,6 +1689,14 @@ function Scout() {
                           </>
                         )}
                       </div>
+                    )}
+                    {job.application_id && (
+                      <ApplyTaskPanel
+                        task={tasks.find((t) => t.application_id === job.application_id) ?? null}
+                        busy={taskBusy.includes(job.id)}
+                        onRequest={() => void requestTask(job)}
+                        onAction={(action) => void actOnTask(job, action)}
+                      />
                     )}
                     <details className="interview">
                       <summary>Interview practice</summary>
@@ -2337,6 +2373,96 @@ function Scout() {
           {saved === "loading" && "Loading your settings..."} The scout checks your sources once a day.
         </footer>
       </main>
+    </div>
+  );
+}
+
+/** The form-filling task for one job: start it, then check and approve it. */
+function ApplyTaskPanel({
+  task,
+  busy,
+  onRequest,
+  onAction,
+}: {
+  task: ApplyTask | null;
+  busy: boolean;
+  onRequest: () => void;
+  onAction: (action: "approve" | "retry" | "skip") => void;
+}) {
+  const [shot, setShot] = useState<string | null>(null);
+  const screenshotKey = task?.has_screenshot ? `${task.id}:${task.updated_at}` : null;
+
+  useEffect(() => {
+    setShot(null);
+    if (!task || !screenshotKey) return;
+    let alive = true;
+    let url: string | null = null;
+    api
+      .taskScreenshot(task.id)
+      .then((blob) => {
+        if (!alive) return;
+        url = URL.createObjectURL(blob);
+        setShot(url);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+    // The screenshot changes only when the task does.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screenshotKey]);
+
+  if (!task) {
+    return (
+      <div className="task-panel">
+        <button type="button" onClick={onRequest} disabled={busy}>
+          {busy ? "Starting the agent..." : "Let the agent fill this form"}
+        </button>
+      </div>
+    );
+  }
+
+  const waiting = ["queued", "running", "approved", "submitting"].includes(task.status);
+  return (
+    <div className="task-panel">
+      <p className="task-head">
+        <StatusBadge status={task.status} />
+        {waiting && <span className="hint">The agent is working on it. This updates on its own.</span>}
+      </p>
+      {task.report?.reason && <p className="hint">{task.report.reason}</p>}
+      {task.report?.filled?.length ? (
+        <p className="hint">Filled {task.report.filled.length} field(s): {task.report.filled.map((f) => f.field).slice(0, 6).join(", ")}.</p>
+      ) : null}
+      {task.report?.skipped?.length ? (
+        <details>
+          <summary>{task.report.skipped.length} thing(s) need you</summary>
+          <ul>
+            {task.report.skipped.map((item, i) => (
+              <li key={`${item.field}-${i}`}>
+                <b>{item.field}</b>: {item.reason}
+                {item.question ? ` (asked: ${item.question})` : ""}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+      {shot && <img className="task-shot" src={shot} alt="The page where the agent stopped" />}
+      {task.report?.url && (
+        <p className="hint"><a href={task.report.url} target="_blank" rel="noreferrer">Open the page it ended on</a></p>
+      )}
+      {task.status === "filled" && (
+        <div className="two actions">
+          <button type="button" className="yes" onClick={() => onAction("approve")} disabled={busy}>Approve and submit</button>
+          <button type="button" className="no" onClick={() => onAction("skip")} disabled={busy}>Skip</button>
+        </div>
+      )}
+      {(task.status === "blocked" || task.status === "failed") && (
+        <div className="two actions">
+          <button type="button" onClick={() => onAction("retry")} disabled={busy}>Try again</button>
+          <button type="button" onClick={() => onAction("skip")} disabled={busy}>Clear</button>
+        </div>
+      )}
     </div>
   );
 }

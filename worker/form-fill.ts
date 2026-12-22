@@ -274,9 +274,9 @@ export async function fillApplicationForm(input: {
   const browser = await launch();
   const page = await browser.newPage();
   const result: FillResult = { status: "filled", url: input.url, filled: [], skipped: [], submitted: false };
+  let work = page;
   try {
     await page.goto(input.url, { waitUntil: "domcontentloaded", timeout: 45_000 });
-    let work = page;
 
     const blockIfBoard = (): boolean => {
       let current = "";
@@ -557,6 +557,43 @@ export async function fillApplicationForm(input: {
       }
     };
 
+    /** Clicks Next or Continue on a multi-step form, never a submit button. */
+    const goNextStep = async (): Promise<boolean> => {
+      const labels = [/^next( step)?$/i, /^continue$/i, /^save (and|&) continue$/i, /^proceed$/i, /^next:/i];
+      for (const frame of work.frames()) {
+        for (const label of labels) {
+          const button = frame.getByRole("button", { name: label }).filter({ visible: true }).first();
+          if ((await button.count()) === 0) continue;
+          const type = await button.getAttribute("type").catch(() => null);
+          if (type === "submit") continue;
+          const clicked = await button.click({ timeout: 3000 }).then(() => true).catch(() => false);
+          if (!clicked) continue;
+          await work.waitForLoadState("domcontentloaded").catch(() => {});
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+          return true;
+        }
+      }
+      return false;
+    };
+
+    /** Visible required fields that are still empty after filling. */
+    const missingRequired = async (): Promise<string[]> => {
+      try {
+        return await work.evaluate(() =>
+          Array.from(document.querySelectorAll<HTMLInputElement>("input[required], textarea[required], select[required]"))
+            .filter((el) => {
+              const style = window.getComputedStyle(el);
+              if (style.visibility === "hidden" || style.display === "none") return false;
+              if (el.type === "checkbox" || el.type === "radio") return !el.checked;
+              return !el.value;
+            })
+            .map((el) => (el.getAttribute("name") || el.id || el.getAttribute("placeholder") || "a required field").slice(0, 60)),
+        );
+      } catch {
+        return [];
+      }
+    };
+
     let followedApply = 0;
     let outcome: { filled: { field: string; value: string }[]; skipped: { field: string; reason: string }[] } = {
       filled: [],
@@ -608,7 +645,21 @@ export async function fillApplicationForm(input: {
 
       if (strong && (!destination.navigational || followedApply > 0)) {
         outcome = await fillFields();
-        if (outcome.filled.length > 0) break;
+        if (outcome.filled.length > 0) {
+          // Multi-step forms: fill the next screens too, but never submit them.
+          for (let step = 0; step < 3; step++) {
+            if (!(await goNextStep())) break;
+            const more = await fillFields();
+            outcome.filled.push(...more.filled);
+            outcome.skipped.push(...more.skipped);
+          }
+          for (const field of await missingRequired()) {
+            if (!outcome.skipped.some((item) => item.field === field)) {
+              outcome.skipped.push({ field, reason: "Required and still empty" });
+            }
+          }
+          break;
+        }
       }
 
       if (!apply) break;
@@ -643,8 +694,6 @@ export async function fillApplicationForm(input: {
       return result;
     }
 
-    result.screenshot = await work.screenshot({ fullPage: true }).catch(() => undefined);
-
     if (input.allowSubmit) {
       const submit = work
         .locator('button[type="submit"], input[type="submit"], button:has-text("Submit application"), button:has-text("Send application")')
@@ -669,7 +718,19 @@ export async function fillApplicationForm(input: {
         : "Clicked submit but I did not see a confirmation message. Check the page before treating it as sent.";
     }
     return result;
+  } catch (error) {
+    result.status = "blocked";
+    result.reason = error instanceof Error ? `I stopped: ${error.message.slice(0, 160)}` : "I stopped unexpectedly.";
+    return result;
   } finally {
+    // Every outcome keeps an image of where the agent actually stopped, so the
+    // user never has to guess what it saw.
+    try {
+      result.url = work.url();
+      if (!result.screenshot) result.screenshot = await work.screenshot({ fullPage: true });
+    } catch {
+      // A closed page has nothing to capture.
+    }
     await browser.close();
   }
 }

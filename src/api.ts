@@ -181,11 +181,13 @@ export interface ApplyTask {
   status: "queued" | "running" | "filled" | "approved" | "submitting" | "submitted" | "blocked" | "failed";
   report: {
     reason?: string;
+    url?: string;
     submitted?: boolean;
     filled?: { field: string; value: string }[];
     skipped?: { field: string; reason: string; question?: string; kind?: "text" | "choice"; options?: string[] }[];
     pageText?: string;
   } | null;
+  has_screenshot?: boolean;
   created_at: string;
   updated_at: string;
   title?: string;
@@ -600,7 +602,7 @@ export const api = {
       body: JSON.stringify({ jobId }),
     }),
 
-  updateApplyTask: (taskId: string, action: "approve" | "retry") =>
+  updateApplyTask: (taskId: string, action: "approve" | "retry" | "skip") =>
     request<{ task: ApplyTask }>(`/api/apply-tasks/${taskId}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },

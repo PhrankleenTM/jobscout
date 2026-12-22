@@ -70,7 +70,7 @@ export async function runApplyForUser(userId: string): Promise<{ filled: number;
     });
     const claimed = await withUser(async (db) => {
       const row = await db.query(
-        `update apply_tasks set status = $3, updated_at = now()
+        `update apply_tasks set status = $3, screenshot = null, updated_at = now()
          where id = $1 and user_id = $2 and status = $4 returning id`,
         [task.id, userId, submit ? "submitting" : "running", task.status],
       );
@@ -112,8 +112,12 @@ export async function runApplyForUser(userId: string): Promise<{ filled: number;
             [task.job_id, result.email, userId],
           );
           await db.query(
-            `update apply_tasks set status = 'blocked', screenshot = null, report = $2::jsonb, updated_at = now() where id = $1`,
-            [task.id, JSON.stringify({ reason: `This listing asks for an email application. I saved ${result.email} to the job.` })],
+            `update apply_tasks set status = 'blocked', screenshot = $3, report = $2::jsonb, updated_at = now() where id = $1`,
+            [
+              task.id,
+              JSON.stringify({ reason: `This listing asks for an email application. I saved ${result.email} to the job.`, url: result.url }),
+              result.screenshot ?? null,
+            ],
           );
         });
         continue;
@@ -127,6 +131,7 @@ export async function runApplyForUser(userId: string): Promise<{ filled: number;
           status,
           JSON.stringify({
             reason: result.reason,
+            url: result.url,
             submitted: result.submitted,
             filled: result.filled,
             skipped: result.skipped,

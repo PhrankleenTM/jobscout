@@ -3,6 +3,7 @@
 import type { Pool } from "pg";
 import type { JobKind, WorkerJob } from "../../shared/queue";
 import { runScanForUser } from "../run";
+import { runApplyForUser } from "../process-apply";
 import { runAutoSendForUser } from "../auto-send";
 import { checkLimit, recordUsage } from "../entitlements";
 import { finishWithNote } from "../queue";
@@ -26,6 +27,16 @@ const handlers: Partial<Record<JobKind, Handler>> = {
     }
     await runScanForUser(job.userId);
     await recordUsage(pool, job.userId, "scan");
+  },
+  async apply({ job, pool }) {
+    const check = await checkLimit(pool, job.userId, "browser_apply");
+    if (!check.allowed) {
+      await finishWithNote(pool, job.id, job.lockedBy ?? "worker", check.reason ?? "Apply limit reached");
+      return;
+    }
+    const result = await runApplyForUser(job.userId);
+    const used = result.filled + result.submitted;
+    if (used > 0) await recordUsage(pool, job.userId, "browser_apply", used);
   },
   async send({ job, pool }) {
     const check = await checkLimit(pool, job.userId, "email_send");

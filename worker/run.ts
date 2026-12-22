@@ -8,6 +8,7 @@ import { gemini, geminiConfigured } from "./ai/gemini";
 import { AiDailyLimitError, budgetWarning, releaseAiCall, reserveAiCall } from "../functions/api/lib/ai-budget";
 import type { FeedbackExample, ScoreJob } from "./ai/types";
 import { findApplyLink, findEmail, decodeHiddenEmails, emailIntent } from "./contact";
+import { classifyApplyLink } from "../functions/api/lib/apply-kind";
 import { checkJob, roleMatches } from "../src/rules";
 import type { Preferences } from "../src/types";
 import { mergePreferences } from "../shared/preferences";
@@ -212,7 +213,17 @@ export async function runScanForUser(userId: string): Promise<void> {
             job.monthlySalary,
             job.postedAt,
             job.deadline,
-            email ? "email" : wantsEmail ? "unknown" : job.applyUrl ? "form" : "unknown",
+            // Only claim "form" when the link is really an application target.
+            // Otherwise the agent opens the listing and follows its Apply link.
+            email
+              ? "email"
+              : wantsEmail
+                ? "unknown"
+                : job.applyUrl &&
+                    job.applyUrl !== job.sourceUrl &&
+                    classifyApplyLink({ url: job.applyUrl, source: job.source }).key === "ats"
+                  ? "form"
+                  : "unknown",
             email,
             job.applyUrl ?? job.sourceUrl,
             fingerprint(job),

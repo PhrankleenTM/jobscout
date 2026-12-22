@@ -2083,6 +2083,7 @@ app.get("/api/apply-tasks", async (c) => {
   const rows = await withUser(id, (db) =>
     db.query(
       `select t.id, t.job_id, t.application_id, t.status, t.report, t.created_at, t.updated_at,
+              t.screenshot is not null as has_screenshot,
               j.title, j.company, j.source_url
        from apply_tasks t join jobs j on j.id = t.job_id and j.user_id = t.user_id
        where t.user_id = $1 order by t.created_at desc limit 50`,
@@ -2093,13 +2094,84 @@ app.get("/api/apply-tasks", async (c) => {
 });
 
 app.post("/api/apply-tasks", async (c) => {
-  // Form filling is off. Only applications that go by email run automatically.
-  return c.json({ error: "Form filling is off. Use Apply manually on the job." }, 400);
+  const id = c.get("claims").sub;
+  const body = await c.req.json<{ jobId?: string }>().catch(() => null);
+  if (!body?.jobId) return c.json({ error: "Expected a jobId." }, 400);
+
+  const found = await withUser(id, async (db) => {
+    const job = await db.query(
+      `select j.id, a.id as application_id
+       from jobs j
+       left join applications a on a.job_id = j.id and a.user_id = j.user_id
+       where j.id = $1 and j.user_id = $2`,
+      [body.jobId, id],
+    );
+    const row = job.rows[0];
+    if (!row) return { error: "That job was not found." };
+    if (!row.application_id) return { error: "Prepare the application first." };
+    const open = await db.query(
+      `select id, status from apply_tasks
+       where user_id = $1 and job_id = $2 and status not in ('submitted', 'blocked', 'failed')
+       order by created_at desc limit 1`,
+      [id, body.jobId],
+    );
+    if (open.rows[0]) return { task: open.rows[0] };
+    const inserted = await db.query(
+      `insert into apply_tasks (user_id, job_id, application_id, status)
+       values ($1, $2, $3, 'queued') returning id, status`,
+      [id, body.jobId, row.application_id],
+    );
+    return { task: inserted.rows[0] };
+  });
+  if ("error" in found) return c.json({ error: found.error }, 400);
+  await withUser(id, (db) => db.query("select queue.request_work('apply')"));
+  await dispatchWorker();
+  return c.json({ task: found.task });
 });
 
 app.patch("/api/apply-tasks/:taskId", async (c) => {
-  // Form filling is off. Only applications that go by email run automatically.
-  return c.json({ error: "Form filling is off. Use Apply manually on the job." }, 400);
+  const id = c.get("claims").sub;
+  const body = await c.req.json<{ action?: string }>().catch(() => null);
+  const action = body?.action;
+  if (action !== "approve" && action !== "retry" && action !== "skip") {
+    return c.json({ error: "Expected an action of approve, retry or skip." }, 400);
+  }
+  const taskId = c.req.param("taskId");
+
+  if (action === "skip") {
+    await withUser(id, (db) =>
+      db.query("delete from apply_tasks where id::text = $1 and user_id = $2 and status not in ('submitted', 'submitting')", [taskId, id]),
+    );
+    return c.json({ ok: true });
+  }
+
+  if (action === "retry") {
+    const row = await withUser(id, async (db) => {
+      const updated = await db.query(
+        `update apply_tasks set status = 'queued', report = null, updated_at = now()
+         where id::text = $1 and user_id = $2 and status in ('blocked', 'failed') returning id, status`,
+        [taskId, id],
+      );
+      return updated.rows[0] ?? null;
+    });
+    if (!row) return c.json({ error: "That task cannot be retried." }, 400);
+    await withUser(id, (db) => db.query("select queue.request_work('apply')"));
+    await dispatchWorker();
+    return c.json({ task: row });
+  }
+
+  const row = await withUser(id, async (db) => {
+    const updated = await db.query(
+      `update apply_tasks set status = 'approved', updated_at = now()
+       where id::text = $1 and user_id = $2 and status = 'filled' returning id, status`,
+      [taskId, id],
+    );
+    return updated.rows[0] ?? null;
+  });
+  if (!row) return c.json({ error: "That form is not ready to submit." }, 400);
+  await withUser(id, (db) => db.query("select queue.request_work('apply')"));
+  await dispatchWorker();
+  return c.json({ task: row });
 });
 
 
