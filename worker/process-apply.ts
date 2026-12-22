@@ -89,7 +89,8 @@ export async function runApplyForUser(userId: string): Promise<{ filled: number;
       fs.writeFileSync(cvPath, pdf);
 
       const result = await fillApplicationForm({
-        url: task.apply_url ?? task.source_url,
+        // Deep links (tg://, mailto:) cannot be opened in a browser.
+        url: /^https?:/i.test(task.apply_url ?? "") ? task.apply_url : task.source_url,
         prefs,
         draft: { coverLetter: task.cover_letter ?? "" },
         cvPath,

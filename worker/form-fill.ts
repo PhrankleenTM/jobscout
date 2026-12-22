@@ -467,8 +467,10 @@ export async function fillApplicationForm(input: {
       }
       // Only the path counts. A host like smartrecruiters.com must not match.
       if (/\/(employer|recruiter|dashboard|login|signin|sign-in|register)(\/|$)/i.test(path)) return true;
+      // A password field is a real login wall. Navigation links are not.
+      if ((await work.locator('input[type="password"]:visible').count()) > 0) return true;
       const body = (await work.locator("body").innerText().catch(() => "")).toLowerCase().replace(/\s+/g, " ");
-      return /employer dashboard|recruiter dashboard|post a job|paid job post|free job post/.test(body);
+      return /sign in to your (account|dashboard)|create an employer account|employer dashboard|recruiter dashboard/.test(body);
     };
 
     /** Clicks cookie and consent banners so their backdrop stops blocking Apply. */
