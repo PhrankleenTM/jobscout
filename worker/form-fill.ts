@@ -310,11 +310,19 @@ export async function fillApplicationForm(input: {
       const body = await work.locator("body").innerText().catch(() => "");
       const password = await work.locator('input[type="password"]:visible').count();
       const signInUrl = /accounts\.google\.com|\/login|\/signin|\/sign-in|\/auth\//i.test(work.url());
-      const asksToSignIn = /please sign in|sign in with|log ?in to (apply|continue)|sign in to (apply|continue)|create an account to apply|login or register|register to apply|to continue, sign in|use your google account/i.test(
-        body,
-      );
+      // Only phrases that ask for a login to apply. A navbar "Login or Register"
+      // or "Sign in with Google" is not a wall.
+      const asksToSignIn =
+        /sign in to (apply|continue)|log ?in to (apply|continue)|login to apply|you must (be )?(logged|signed) in|create an account to apply|register to apply|to continue, sign in/i.test(
+          body,
+        );
+      // A visible Apply control means the page is usable without signing in.
+      const applyControl = await work
+        .locator("a:visible, button:visible")
+        .filter({ hasText: /apply|interested/i })
+        .count();
       // A sign-in page also ships analytics strings like recaptcha, so check login first.
-      if (password > 0 || signInUrl || asksToSignIn) {
+      if (password > 0 || signInUrl || (asksToSignIn && applyControl === 0)) {
         return "This site wants a login or a new account before applying. I will not do that. Apply yourself or use the email route.";
       }
       const captcha =

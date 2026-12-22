@@ -61,6 +61,22 @@ test("fills a simple form and does not submit by default", async () => {
   }
 });
 
+test("a navbar login link does not hide the Apply button", async () => {
+  const cvPath = await tinyPdf();
+  try {
+    const result = await fillApplicationForm({
+      url: fixture("navbar-login.html"),
+      prefs,
+      draft: { coverLetter: "I would like this role because I build careful, tested interfaces." },
+      cvPath,
+    });
+    assert.equal(result.status, "filled");
+    assert.ok(result.filled.length > 0, result.reason);
+  } finally {
+    fs.rmSync(cvPath, { force: true });
+  }
+});
+
 test("submits only when explicitly allowed", async () => {
   const cvPath = await tinyPdf();
   try {
