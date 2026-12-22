@@ -21,6 +21,7 @@ interface FieldDescription {
   accept: string;
   inCookie: boolean;
   inChrome: boolean;
+  inForm: boolean;
 }
 
 export interface FillStep {
@@ -126,6 +127,7 @@ async function describe(field: Locator): Promise<FieldDescription> {
       ),
       // Site navigation and search widgets are never application fields.
       inChrome: !!element.closest('header, nav, [role="navigation"], [role="search"], form[role="search"]'),
+      inForm: !!element.closest("form"),
     };
   });
 }
@@ -365,6 +367,9 @@ export async function fillApplicationForm(input: {
       const chosenRadios = new Set<string>();
       for (const frame of work.frames()) {
         try {
+        // When a real form exists, questions outside it are site widgets.
+        const formVisible =
+          (await frame.locator("form input:visible, form textarea:visible, form select:visible").count().catch(() => 0)) > 0;
         const fields = frame.locator('input, textarea, select, [role="radio"], [role="checkbox"]');
         const count = await fields.count();
         const saved = input.savedAnswers ?? [];
@@ -411,13 +416,15 @@ export async function fillApplicationForm(input: {
               }
             } else if (pick === null && question && !unanswered.has(question)) {
               unanswered.add(question);
-              skipped.push({
-                field: label,
-                reason: "Needs your answer",
-                question: questionText || question,
-                kind: "choice",
-                options: desc.options,
-              });
+              if (!(formVisible && !desc.inForm)) {
+                skipped.push({
+                  field: label,
+                  reason: "Needs your answer",
+                  question: questionText || question,
+                  kind: "choice",
+                  options: desc.options,
+                });
+              }
             }
             continue;
           }
@@ -439,7 +446,9 @@ export async function fillApplicationForm(input: {
           }
           if (!wanted.value) {
             if (wanted.reason === "No safe answer known") {
-              skipped.push({ field: label, reason: "Needs your answer", question: questionText || label, kind: "text" });
+              if (!(formVisible && !desc.inForm)) {
+                skipped.push({ field: label, reason: "Needs your answer", question: questionText || label, kind: "text" });
+              }
             } else if (wanted.reason) {
               skipped.push({ field: label, reason: wanted.reason });
             } else {

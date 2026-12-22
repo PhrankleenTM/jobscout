@@ -44,6 +44,30 @@ export async function sendTelegramTo(chatId: string, text: string, buttons: Tele
   });
 }
 
+/** Sends a photo, such as a filled form screenshot, with an optional approval keyboard. */
+export async function sendTelegramPhotoTo(
+  chatId: string,
+  photo: Buffer,
+  caption: string,
+  buttons: TelegramButton[][] = [],
+): Promise<void> {
+  const form = new FormData();
+  form.append("chat_id", chatId);
+  form.append("caption", caption.slice(0, 1000));
+  form.append("photo", new Blob([new Uint8Array(photo)], { type: "image/png" }), "form.png");
+  if (buttons.length) {
+    form.append(
+      "reply_markup",
+      JSON.stringify({
+        inline_keyboard: buttons.map((row) => row.map((b) => ({ text: b.text, callback_data: b.data }))),
+      }),
+    );
+  }
+  const res = await fetch(endpoint("sendPhoto"), { method: "POST", body: form, signal: AbortSignal.timeout(30_000) });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+  if (!res.ok || !data.ok) throw new Error(`Telegram sendPhoto failed: ${data.description ?? res.status}`);
+}
+
 export async function answerCallback(id: string, text: string): Promise<void> {
   await call("answerCallbackQuery", { callback_query_id: id, text });
 }

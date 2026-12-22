@@ -1,0 +1,29 @@
+[Unit]
+Description=n8n workflow automation
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+Environment=HOME=/home/ubuntu
+# Only reachable through an SSH tunnel (ssh -L 5678:localhost:5678).
+Environment=N8N_HOST=127.0.0.1
+Environment=N8N_PORT=5678
+Environment=N8N_PROTOCOL=http
+Environment=N8N_SECURE_COOKIE=false
+Environment=GENERIC_TIMEZONE=Africa/Lagos
+Environment=N8N_DIAGNOSTICS_ENABLED=false
+Environment=N8N_VERSION_NOTIFICATIONS_ENABLED=false
+Environment=N8N_PERSONALIZATION_ENABLED=false
+Environment=EXECUTIONS_DATA_PRUNE=true
+Environment=EXECUTIONS_DATA_MAX_AGE=336
+ExecStart=/usr/local/bin/n8n start
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

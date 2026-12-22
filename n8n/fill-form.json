@@ -1,0 +1,67 @@
+{
+  "name": "Fill one application form",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "b2f2c0de-0001-4000-8000-000000000001",
+      "name": "When clicking Test workflow",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "url",
+              "name": "url",
+              "value": "https://www.myjobmag.com/jobs/office-administrator-at-golden-events-and-marketing-supports-ltd",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b2f2c0de-0001-4000-8000-000000000002",
+      "name": "Job URL",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "command": "cd /home/ubuntu/jobscout && npx tsx worker/apply-form.ts \"{{ $json.url }}\""
+      },
+      "id": "b2f2c0de-0001-4000-8000-000000000003",
+      "name": "Fill the form",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const out = $input.first().json.stdout || '';\nconst start = out.indexOf('{');\nlet parsed = { status: 'error', raw: out };\nif (start >= 0) {\n  try { parsed = JSON.parse(out.slice(start)); } catch {}\n}\nreturn [{ json: parsed }];"
+      },
+      "id": "b2f2c0de-0001-4000-8000-000000000004",
+      "name": "Read the result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 0]
+    }
+  ],
+  "connections": {
+    "When clicking Test workflow": {
+      "main": [[{ "node": "Job URL", "type": "main", "index": 0 }]]
+    },
+    "Job URL": {
+      "main": [[{ "node": "Fill the form", "type": "main", "index": 0 }]]
+    },
+    "Fill the form": {
+      "main": [[{ "node": "Read the result", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}

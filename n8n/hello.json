@@ -1,0 +1,31 @@
+{
+  "name": "Hello Job Scout",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "a1f1c0de-0001-4000-8000-000000000001",
+      "name": "When clicking Test workflow",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "url": "https://br-odd-union-bdmjnufx-api.compute.c-8.us-east-2.aws.neon.tech/health",
+        "options": {}
+      },
+      "id": "a1f1c0de-0001-4000-8000-000000000002",
+      "name": "Check the API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [240, 0]
+    }
+  ],
+  "connections": {
+    "When clicking Test workflow": {
+      "main": [[{ "node": "Check the API", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}

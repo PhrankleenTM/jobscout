@@ -10,6 +10,7 @@ import { renderCv } from "../functions/api/lib/pdf";
 import type { Preferences } from "../src/types";
 import { mergePreferences } from "../shared/preferences";
 import { fillApplicationForm } from "./form-fill";
+import { sendTelegramPhotoTo, sendTelegramTo } from "../functions/api/lib/telegram";
 import { notifyUser } from "./notify";
 
 try {
@@ -169,6 +170,32 @@ export async function runApplyForUser(userId: string): Promise<{ filled: number;
           );
         }
       });
+      // Ask for approval with the screenshot, before anything is submitted.
+      if (status === "filled" && !submit) {
+        const chatId = await withUser(async (db) => {
+          const row = await db.query(
+            "select external_id from integrations where user_id = $1 and provider = 'telegram' and status = 'connected' limit 1",
+            [userId],
+          );
+          return (
+            (row.rows[0]?.external_id as string | undefined) ??
+            (userId === process.env.SCOUT_USER_ID ? process.env.TELEGRAM_CHAT_ID ?? null : null)
+          );
+        });
+        if (chatId) {
+          const caption = `Form filled: ${task.title} at ${task.company}. Check it, then approve or skip.`;
+          const buttons = [
+            [
+              { text: "Approve and submit", data: `task:approve:${task.id}` },
+              { text: "Skip", data: `task:skip:${task.id}` },
+            ],
+          ];
+          const send = result.screenshot
+            ? sendTelegramPhotoTo(chatId, result.screenshot, caption, buttons)
+            : sendTelegramTo(chatId, caption, buttons);
+          await send.catch((error) => console.error("telegram form notice failed", error));
+        }
+      }
     } catch (error) {
       counts.failed++;
       await withUser((db) =>

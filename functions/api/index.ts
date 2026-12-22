@@ -2035,8 +2035,31 @@ app.post("/api/telegram/webhook", async (c) => {
   if (!userId) return c.json({ ok: true });
 
   if (update.callback_query) {
-    const [action, applicationId] = String(update.callback_query.data ?? "").split(":");
-    if ((action === "approve" || action === "skip") && applicationId) {
+    const [action, second, third] = String(update.callback_query.data ?? "").split(":");
+
+    if (action === "task" && (second === "approve" || second === "skip") && third) {
+      const taskId = third;
+      if (second === "approve") {
+        const approved = await withUser(userId, async (db) => {
+          const updated = await db.query(
+            `update apply_tasks set status = 'approved', updated_at = now()
+             where id::text = $1 and user_id = $2 and status = 'filled' returning id`,
+            [taskId, userId],
+          );
+          if (!updated.rows[0]) return false;
+          await db.query("select queue.request_work('apply')");
+          return true;
+        });
+        await answerCallback(update.callback_query.id, approved ? "Approved" : "Not ready to approve").catch(() => {});
+      } else {
+        await withUser(userId, (db) =>
+          db.query("delete from apply_tasks where id::text = $1 and user_id = $2 and status not in ('submitted', 'submitting')", [taskId, userId]),
+        );
+        await answerCallback(update.callback_query.id, "Skipped").catch(() => {});
+      }
+      await dispatchWorker();
+    } else if ((action === "approve" || action === "skip") && second) {
+      const applicationId = second;
       const status = action === "approve" ? "approved" : "skipped";
       const row = await withUser(userId, (db) => updateApplicationStatus(db, userId, applicationId, status));
       await answerCallback(update.callback_query.id, row ? (status === "approved" ? "Approved" : "Skipped") : "Not found").catch(() => {});
