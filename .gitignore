@@ -13,3 +13,5 @@ out/
 cv_sample/
 samples/
 .tmp-*
+
+test/apply-links.tsv
