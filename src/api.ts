@@ -185,6 +185,7 @@ export interface ApplyTask {
     submitted?: boolean;
     filled?: { field: string; value: string }[];
     skipped?: { field: string; reason: string; question?: string; kind?: "text" | "choice"; options?: string[] }[];
+    trace?: { at?: string; url?: string; action: string; why?: string; result?: string }[];
     pageText?: string;
   } | null;
   has_screenshot?: boolean;

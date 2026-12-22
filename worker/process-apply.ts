@@ -137,6 +137,7 @@ export async function runApplyForUser(userId: string): Promise<{ filled: number;
             filled: result.filled,
             skipped: result.skipped,
             pageText: result.pageText,
+            trace: result.trace,
           }),
           result.screenshot ?? null,
         ]);

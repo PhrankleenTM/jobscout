@@ -23,6 +23,14 @@ interface FieldDescription {
   inChrome: boolean;
 }
 
+export interface FillStep {
+  at: string;
+  url?: string;
+  action: string;
+  why?: string;
+  result?: string;
+}
+
 export interface FillResult {
   status: "filled" | "blocked" | "email";
   reason?: string;
@@ -33,6 +41,7 @@ export interface FillResult {
   submitted: boolean;
   pageText?: string;
   screenshot?: Buffer;
+  trace?: FillStep[];
 }
 
 const CHROME = [
@@ -277,6 +286,10 @@ export async function fillApplicationForm(input: {
   const browser = await launch();
   const page = await browser.newPage();
   const result: FillResult = { status: "filled", url: input.url, filled: [], skipped: [], submitted: false };
+  const trace: FillStep[] = [];
+  const note = (action: string, extra: Partial<FillStep> = {}) => {
+    if (trace.length < 30) trace.push({ at: new Date().toISOString(), action, ...extra });
+  };
   let work = page;
   try {
     await page.goto(input.url, { waitUntil: "domcontentloaded", timeout: 45_000 });
@@ -585,6 +598,7 @@ export async function fillApplicationForm(input: {
           if (!clicked) continue;
           await work.waitForLoadState("domcontentloaded").catch(() => {});
           await new Promise((resolve) => setTimeout(resolve, 1200));
+          note("Moved to the next step", { url: work.url() });
           return true;
         }
       }
@@ -621,11 +635,13 @@ export async function fillApplicationForm(input: {
     for (let hop = 0; hop < 3; hop++) {
       if (blockIfBoard()) return result;
       const current = work.url();
+      note("Opened the page", { url: current });
       const repeat = visited.has(current) && hop > 0;
       visited.add(current);
 
       const obstacle = await checkPage();
       if (obstacle) {
+        note("Stopped", { why: obstacle });
         result.status = "blocked";
         result.reason = obstacle;
         return result;
@@ -633,6 +649,7 @@ export async function fillApplicationForm(input: {
 
       const emailPath = await readEmailPath();
       if (emailPath) {
+        note("Found an email application", { why: emailPath });
         result.status = "email";
         result.email = emailPath;
         result.reason = "This listing asks for an email application.";
@@ -641,6 +658,7 @@ export async function fillApplicationForm(input: {
       }
 
       if (await looksLikeAccountPage()) {
+        note("Stopped", { why: "Account or dashboard page" });
         result.status = "blocked";
         result.reason = "That page is an account or dashboard page, not an application form.";
         result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
@@ -651,7 +669,9 @@ export async function fillApplicationForm(input: {
       if (!strong) await dismissOverlays();
       const apply = await findApplyControl();
       const destination = apply ? await applyDestination(apply) : { navigational: false };
+      if (apply) note("Found an Apply control", { why: (await apply.innerText().catch(() => "")).trim().slice(0, 80) || "link" });
       if (destination.board) {
+        note("Stopped", { why: `Apply leads to ${destination.board}` });
         result.status = "blocked";
         result.reason = `The Apply button leads to ${destination.board}. Apply there yourself, then mark it applied.`;
         result.pageText = (await work.locator("body").innerText().catch(() => "")).slice(0, 500);
@@ -660,6 +680,7 @@ export async function fillApplicationForm(input: {
 
       if (strong && (!destination.navigational || followedApply > 0)) {
         outcome = await fillFields();
+        note("Filled the form", { result: `${outcome.filled.length} filled, ${outcome.skipped.length} need you` });
         if (outcome.filled.length > 0) {
           // Multi-step forms: fill the next screens too, but never submit them.
           for (let step = 0; step < 3; step++) {
@@ -677,11 +698,18 @@ export async function fillApplicationForm(input: {
         }
       }
 
-      if (!apply) break;
-      if (repeat) break;
+      if (!apply) {
+        note("No Apply control on the page");
+        break;
+      }
+      if (repeat) {
+        note("Apply led back to the same page");
+        break;
+      }
 
       followedApply++;
       const before = work.url();
+      note("Clicked Apply", { url: before });
       const href = await apply.getAttribute("href").catch(() => null);
       const popupPromise = work.context().waitForEvent("page", { timeout: 4000 }).catch(() => null);
       await apply.click({ timeout: 6000 }).catch(() => {});
@@ -746,6 +774,8 @@ export async function fillApplicationForm(input: {
     } catch {
       // A closed page has nothing to capture.
     }
+    note("Finished", { url: result.url, result: result.status, why: result.reason });
+    result.trace = trace;
     await browser.close();
   }
 }

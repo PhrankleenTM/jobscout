@@ -2464,6 +2464,20 @@ function ApplyTaskPanel({
           </ul>
         </details>
       ) : null}
+      {task.report?.trace?.length ? (
+        <details>
+          <summary>What the agent did</summary>
+          <ol className="trace">
+            {task.report.trace.map((step, i) => (
+              <li key={i}>
+                {step.action}
+                {step.why ? `: ${step.why}` : ""}
+                {step.result ? ` (${step.result})` : ""}
+              </li>
+            ))}
+          </ol>
+        </details>
+      ) : null}
       {shot && <img className="task-shot" src={shot} alt="The page where the agent stopped" />}
       {task.report?.url && (
         <p className="hint"><a href={task.report.url} target="_blank" rel="noreferrer">Open the page it ended on</a></p>
