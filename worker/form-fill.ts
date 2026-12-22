@@ -20,6 +20,7 @@ interface FieldDescription {
   tag: string;
   accept: string;
   inCookie: boolean;
+  inChrome: boolean;
 }
 
 export interface FillResult {
@@ -114,6 +115,8 @@ async function describe(field: Locator): Promise<FieldDescription> {
       inCookie: !!element.closest(
         '[class*="cookie" i], [id*="cookie" i], [aria-label*="cookie" i], [data-testid*="cookie" i], [class*="consent-banner" i]',
       ),
+      // Site navigation and search widgets are never application fields.
+      inChrome: !!element.closest('header, nav, [role="navigation"], [role="search"], form[role="search"]'),
     };
   });
 }
@@ -325,9 +328,11 @@ export async function fillApplicationForm(input: {
       if (password > 0 || signInUrl || (asksToSignIn && applyControl === 0)) {
         return "This site wants a login or a new account before applying. I will not do that. Apply yourself or use the email route.";
       }
+      // An invisible reCAPTCHA badge is not a challenge. Only text or a real
+      // hCaptcha/Turnstile widget counts.
       const captcha =
-        /are you (a )?human|verify you are human|i'?m not a robot/i.test(body) ||
-        (await work.locator('iframe[src*="captcha"], iframe[title*="captcha" i], iframe[src*="turnstile"]').filter({ visible: true }).count()) > 0;
+        /are you (a )?human|verify you are human|i'?m not a robot|complete the captcha|solve the captcha/i.test(body) ||
+        (await work.locator('iframe[src*="hcaptcha"], iframe[src*="turnstile"]').filter({ visible: true }).count()) > 0;
       if (captcha) return "The page has a CAPTCHA. I will not bypass it.";
       return null;
     };
@@ -353,7 +358,7 @@ export async function fillApplicationForm(input: {
         for (let i = 0; i < count; i++) {
           const field = fields.nth(i);
           const desc = await describe(field);
-          if (desc.inCookie) continue;
+          if (desc.inCookie || desc.inChrome) continue;
           const choice = desc.type === "radio" || desc.type === "checkbox";
           if (!(await field.isVisible().catch(() => false)) && !choice) continue;
           const label = (desc.title || desc.question || desc.text).slice(0, 60) || `field ${i + 1}`;

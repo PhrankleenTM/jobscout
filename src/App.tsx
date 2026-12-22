@@ -364,6 +364,8 @@ function Scout() {
   const [settingsSection, setSettingsSection] = useState<"You" | "Search" | "Connections" | "Account">("You");
   const [tasks, setTasks] = useState<ApplyTask[]>([]);
   const [taskBusy, setTaskBusy] = useState<string[]>([]);
+  // Any API call lights the thin bar at the top of the page.
+  const [apiBusy, setApiBusy] = useState(0);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
@@ -979,6 +981,15 @@ function Scout() {
     }
   };
 
+  useEffect(() => {
+    const onChange = (event: Event) => {
+      const delta = Number((event as CustomEvent<number>).detail) || 0;
+      setApiBusy((count) => Math.max(0, count + delta));
+    };
+    window.addEventListener("jobscout:api", onChange);
+    return () => window.removeEventListener("jobscout:api", onChange);
+  }, []);
+
   const requestTask = async (job: FoundJob) => {
     setTaskBusy((all) => [...all, job.id]);
     try {
@@ -1436,6 +1447,7 @@ function Scout() {
         </div>
       </header>
 
+      <div className={`api-bar${apiBusy > 0 ? " on" : ""}`} aria-hidden="true" />
       <main id="main" key={tab}>
         <div className="page-head">
           <h1>{tab}</h1>

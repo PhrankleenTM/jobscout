@@ -312,18 +312,23 @@ async function token(): Promise<string> {
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!BASE) throw new Error("The API address is not configured. Set VITE_API_URL.");
-  const res = await fetch(`${BASE}${path}`, {
-    ...init,
-    headers: {
-      ...(init.headers ?? {}),
-      authorization: `Bearer ${await token()}`,
-    },
-  });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(body?.error ?? `Request failed (${res.status})`);
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("jobscout:api", { detail: 1 }));
+  try {
+    const res = await fetch(`${BASE}${path}`, {
+      ...init,
+      headers: {
+        ...(init.headers ?? {}),
+        authorization: `Bearer ${await token()}`,
+      },
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(body?.error ?? `Request failed (${res.status})`);
+    }
+    return (await res.json()) as T;
+  } finally {
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("jobscout:api", { detail: -1 }));
   }
-  return (await res.json()) as T;
 }
 
 export const api = {
