@@ -1664,7 +1664,7 @@ function Scout() {
                     )}
                     <details className="interview">
                       <summary>Interview practice</summary>
-                      {interview.job !== job.id || (!interview.busy && interview.questions.length === 0) ? (
+                      {interview.job !== job.id || interview.questions.length === 0 ? (
                         <button type="button" onClick={() => void startInterview(job)} disabled={interview.busy && interview.job === job.id}>
                           {interview.busy && interview.job === job.id ? (
                             <span className="btn-busy" aria-busy="true"><Loader size={13} />Writing questions...</span>
