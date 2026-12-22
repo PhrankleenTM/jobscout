@@ -2426,9 +2426,14 @@ function ApplyTaskPanel({
   const waiting = ["queued", "running", "approved", "submitting"].includes(task.status);
   return (
     <div className="task-panel">
-      <p className="task-head">
+      <p className={`task-head${waiting ? " task-live" : ""}`}>
         <StatusBadge status={task.status} />
-        {waiting && <span className="hint">The agent is working on it. This updates on its own.</span>}
+        {waiting && (
+          <>
+            <span className="hint">The agent is working on it. This updates on its own.</span>
+            <span className="scan-dot" aria-hidden="true" />
+          </>
+        )}
       </p>
       {task.report?.reason && <p className="hint">{task.report.reason}</p>}
       {task.report?.filled?.length ? (
