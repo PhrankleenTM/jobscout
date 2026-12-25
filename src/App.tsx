@@ -2409,14 +2409,16 @@ function ApplyTaskPanel({
     if (!task || !screenshotKey) return;
     let alive = true;
     let url: string | null = null;
-    api
-      .taskScreenshot(task.id)
-      .then((blob) => {
-        if (!alive) return;
-        url = URL.createObjectURL(blob);
-        setShot(url);
-      })
-      .catch(() => {});
+    if (typeof api.taskScreenshot === "function") {
+      api
+        .taskScreenshot(task.id)
+        .then((blob) => {
+          if (!alive) return;
+          url = URL.createObjectURL(blob);
+          setShot(url);
+        })
+        .catch(() => {});
+    }
     return () => {
       alive = false;
       if (url) URL.revokeObjectURL(url);

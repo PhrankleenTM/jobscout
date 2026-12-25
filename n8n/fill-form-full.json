@@ -1,0 +1,291 @@
+{
+  "name": "Job Scout Form Filler - Full Pipeline",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "1",
+      "name": "Start",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "requestMethod": "GET",
+        "url": "={{ $json.jobId ? $json.jobId : 'manual' }}",
+        "jsonParameters": true,
+        "options": {}
+      },
+      "id": "2",
+      "name": "Get Job Details",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [240, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.data.application_id }}",
+              "operation": "notEmpty"
+            }
+          ]
+        }
+      },
+      "id": "3",
+      "name": "Is Prepared?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [480, 0]
+    },
+    {
+      "parameters": {
+        "command": "cd /home/ubuntu/jobscout && npx tsx worker/apply-form.ts \"{{ $json.json.data.source_url }}\"",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "id": "4",
+      "name": "Fill Form (Browser)",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 2,
+      "position": [720, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const out = $json.stdout || '';\nconst start = out.indexOf('{');\nif (start < 0) return [{ json: { status: 'error', reason: 'No JSON output', raw: out } }];\ntry {\n  const parsed = JSON.parse(out.slice(start));\n  return [{ json: parsed }];\n} catch (e) {\n  return [{ json: { status: 'error', reason: 'Parse failed: ' + e.message, raw: out } }];\n}"
+      },
+      "id": "5",
+      "name": "Parse Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [960, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.status }}",
+              "operation": "equals",
+              "value2": "filled"
+            }
+          ]
+        }
+      },
+      "id": "6",
+      "name": "Is Filled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1200, 0]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId || $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ 'Form filled: ' + $json.json.title + ' at ' + $json.json.company + '\\nFilled: ' + ($json.json.filled?.length || 0) + ' fields\\nSkipped: ' + ($json.json.skipped?.length || 0) + ' fields' }}",
+        "additionalFields": {
+          "sendPhoto": true,
+          "photo": "={{ $json.json.screenshot ? Buffer.from($json.json.screenshot, 'base64') : undefined }}"
+        },
+        "options": {}
+      },
+      "id": "7",
+      "name": "Send Screenshot to Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [1440, 0],
+      "credentials": {
+        "telegramApi": "n8n-telegram-credential"
+      }
+    },
+    {
+      "parameters": {
+        "amount": 300000
+      },
+      "id": "8",
+      "name": "Wait for Approval",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [1680, 0]
+    },
+    {
+      "parameters": {
+        "requestMethod": "GET",
+        "url": "={{ '/api/apply-tasks/' + $json.json.taskId }}",
+        "jsonParameters": false,
+        "options": {}
+      },
+      "id": "9",
+      "name": "Poll Task Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1920, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.status }}",
+              "operation": "equals",
+              "value2": "approved"
+            }
+          ]
+        }
+      },
+      "id": "10",
+      "name": "Is Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [2160, 0]
+    },
+    {
+      "parameters": {
+        "requestMethod": "PATCH",
+        "url": "={{ '/api/apply-tasks/' + $json.json.taskId }}",
+        "jsonParameters": true,
+        "options": {},
+        "bodyContentJson": "{\"action\":\"approve\"}"
+      },
+      "id": "11",
+      "name": "Approve & Submit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2400, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.task.status }}",
+              "operation": "equals",
+              "value2": "submitted"
+            }
+          ]
+        }
+      },
+      "id": "12",
+      "name": "Is Submitted?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [2640, 0]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId || $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ '✅ Application submitted: ' + $json.json.title + ' at ' + $json.json.company }}",
+        "options": {}
+      },
+      "id": "13",
+      "name": "Notify Success",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [2880, 0],
+      "credentials": {
+        "telegramApi": "n8n-telegram-credential"
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId || $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ '❌ Form blocked: ' + $json.json.reason + '\\nJob: ' + $json.json.title }}",
+        "options": {}
+      },
+      "id": "14",
+      "name": "Notify Failure",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [2880, 200],
+      "credentials": {
+        "telegramApi": "n8n-telegram-credential"
+      }
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "finalStatus",
+              "value": "={{ $json.json.status || 'unknown' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "15",
+      "name": "Set Final Status",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [2880, -200]
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [[{ "node": "Get Job Details", "type": "main", "index": 0 }]]
+    },
+    "Get Job Details": {
+      "main": [[{ "node": "Is Prepared?", "type": "main", "index": 0 }]]
+    },
+    "Is Prepared?": {
+      "main": [
+        [{ "node": "Fill Form (Browser)", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Fill Form (Browser)": {
+      "main": [[{ "node": "Parse Result", "type": "main", "index": 0 }]]
+    },
+    "Parse Result": {
+      "main": [[{ "node": "Is Filled?", "type": "main", "index": 0 }]]
+    },
+    "Is Filled?": {
+      "main": [
+        [{ "node": "Send Screenshot to Telegram", "type": "main", "index": 0 }],
+        [{ "node": "Notify Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Send Screenshot to Telegram": {
+      "main": [[{ "node": "Wait for Approval", "type": "main", "index": 0 }]]
+    },
+    "Wait for Approval": {
+      "main": [[{ "node": "Poll Task Status", "type": "main", "index": 0 }]]
+    },
+    "Poll Task Status": {
+      "main": [[{ "node": "Is Approved?", "type": "main", "index": 0 }]]
+    },
+    "Is Approved?": {
+      "main": [
+        [{ "node": "Approve & Submit", "type": "main", "index": 0 }],
+        [{ "node": "Notify Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Approve & Submit": {
+      "main": [[{ "node": "Is Submitted?", "type": "main", "index": 0 }]]
+    },
+    "Is Submitted?": {
+      "main": [
+        [{ "node": "Notify Success", "type": "main", "index": 0 }],
+        [{ "node": "Notify Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "Notify Success": {
+      "main": [[{ "node": "Set Final Status", "type": "main", "index": 0 }]]
+    },
+    "Notify Failure": {
+      "main": [[{ "node": "Set Final Status", "type": "main", "index": 0 }]]
+    },
+    "Set Final Status": {
+      "main": []
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "id": "job-scout-form-filler",
+  "meta": {
+    "instanceId": "00000000-0000-0000-0000-000000000000"
+  }
+}
