@@ -10,13 +10,12 @@ Job Scout is a job application agent SaaS. A user saves their job preferences, b
 
 - Stage: Building / Testing
 - Last updated: Sat Dec 26 2026
-- Last completed step: Fixed blank white screen after sign-in (React hook-order crash) in the web app; local build passes and mocked signed-in render shows the dashboard.
+- Last completed step: Fixed blank white screen after sign-in (React hook-order crash), committed, pushed, and the jobscout-eight-nu.vercel.app alias now points at the fixed deployment.
 - Currently working on: None, waiting for approval to commit and deploy
 
 ## 3. Next Steps
 
-1. Deploy the fixed build so the live site gets the fix (needs approval)
-2. Create PROJECT.md entries going forward after every approved change
+1. Create PROJECT.md entries going forward after every approved change
 2. Test the n8n `fill-form` workflow against a real job link
 3. Verify the Telegram approval flow end to end
 
@@ -127,6 +126,11 @@ n8n on VM: `systemctl start jobscout-n8n`, then SSH tunnel `ssh -L 5678:localhos
 - Sites behind login/CAPTCHA stop with NEEDS_YOU status
 
 ## 14. Change Log
+
+### Sat Dec 26 2026 — Push + alias repoint
+- What changed: Branch `saas-mvp` pushed to origin; Vercel alias `jobscout-eight-nu.vercel.app` reassigned from the old `jobscout` project deployment to the fixed `jobscout-mvp` production deployment.
+- Files touched: none
+- Approved by owner: yes
 
 ### Sat Dec 26 2026 — Fix blank screen after sign-in
 - What changed: Moved the API busy-bar `useEffect` above the early `prefs` return in `src/App.tsx` to fix a hook-order crash (React #310). Added an error boundary in `src/main.tsx` with a sign-out/reload button. Verified `npm run build` and a mocked signed-in dashboard render.
