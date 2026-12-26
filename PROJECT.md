@@ -10,7 +10,7 @@ Job Scout is a job application agent SaaS. A user saves their job preferences, b
 
 - Stage: Building / Testing
 - Last updated: Sat Dec 26 2026
-- Last completed step: Adjusted truth-check summary note wording and removed repeated CV headline line in PDF; frontend deployed and alias repointed; Neon API deploy blocked (auth expired).
+- Last completed step: Adjusted truth-check summary note wording and removed repeated CV headline line in PDF; frontend deployed, alias repointed, and Neon API deployed.
 - Currently working on: None, waiting for approval to commit and deploy
 
 ## 3. Next Steps
