@@ -1044,7 +1044,7 @@ function Scout() {
             : j,
         ),
       );
-      if (!truth.supported) noteJob(job.id, "error", "Drafted, but the truth check found things to fix before sending. See the notes under the job.");
+      if (!truth.supported) noteJob(job.id, "error", "Draft has issues.");
     } catch (e) {
       const message = e instanceof Error ? e.message : "The application could not be prepared.";
       if (/upload your cv/i.test(message)) {

@@ -10,7 +10,7 @@ Job Scout is a job application agent SaaS. A user saves their job preferences, b
 
 - Stage: Building / Testing
 - Last updated: Sat Dec 26 2026
-- Last completed step: Fixed blank white screen after sign-in (React hook-order crash), committed, pushed, and the jobscout-eight-nu.vercel.app alias now points at the fixed deployment.
+- Last completed step: Adjusted truth-check summary note wording and removed repeated CV headline line in PDF.
 - Currently working on: None, waiting for approval to commit and deploy
 
 ## 3. Next Steps
@@ -126,6 +126,11 @@ n8n on VM: `systemctl start jobscout-n8n`, then SSH tunnel `ssh -L 5678:localhos
 - Sites behind login/CAPTCHA stop with NEEDS_YOU status
 
 ## 14. Change Log
+
+### Sat Dec 26 2026 — Truth note and CV headline
+- What changed: Changed the prepare-job summary note to "Draft has issues." in `src/App.tsx`. Removed the italic headline line from the generated CV PDF in `functions/api/lib/pdf.ts`.
+- Files touched: `src/App.tsx`, `functions/api/lib/pdf.ts`, `PROJECT.md`
+- Approved by owner: yes (1A, 2A)
 
 ### Sat Dec 26 2026 — Push + alias repoint
 - What changed: Branch `saas-mvp` pushed to origin; Vercel alias `jobscout-eight-nu.vercel.app` reassigned from the old `jobscout` project deployment to the fixed `jobscout-mvp` production deployment.

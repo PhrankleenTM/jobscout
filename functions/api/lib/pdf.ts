@@ -88,7 +88,6 @@ export async function renderCv(draft: ApplicationDraft, prefs: Preferences): Pro
 
   const contact = [prefs.email, prefs.phone, prefs.linkedin, prefs.github, prefs.portfolio].filter(Boolean).join("  |  ");
   write(contact, regular, 8.5, { align: "center", gap: 2 });
-  write(draft.cv.headline, italic, 10, { align: "center", gap: 4 });
 
   if (draft.cv.summary) {
     heading("Profile");
