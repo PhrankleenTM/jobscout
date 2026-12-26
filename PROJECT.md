@@ -9,13 +9,14 @@ Job Scout is a job application agent SaaS. A user saves their job preferences, b
 ## 2. Current Status
 
 - Stage: Building / Testing
-- Last updated: Mon Dec 21 2026
-- Last completed step: Form agent sends a screenshot to Telegram for approval before anything is submitted; n8n orchestrator deployed on Oracle VM; CLI verification passes on VM.
-- Currently working on: None, waiting for approval
+- Last updated: Sat Dec 26 2026
+- Last completed step: Fixed blank white screen after sign-in (React hook-order crash) in the web app; local build passes and mocked signed-in render shows the dashboard.
+- Currently working on: None, waiting for approval to commit and deploy
 
 ## 3. Next Steps
 
-1. Create PROJECT.md entries going forward after every approved change
+1. Deploy the fixed build so the live site gets the fix (needs approval)
+2. Create PROJECT.md entries going forward after every approved change
 2. Test the n8n `fill-form` workflow against a real job link
 3. Verify the Telegram approval flow end to end
 
@@ -126,6 +127,11 @@ n8n on VM: `systemctl start jobscout-n8n`, then SSH tunnel `ssh -L 5678:localhos
 - Sites behind login/CAPTCHA stop with NEEDS_YOU status
 
 ## 14. Change Log
+
+### Sat Dec 26 2026 — Fix blank screen after sign-in
+- What changed: Moved the API busy-bar `useEffect` above the early `prefs` return in `src/App.tsx` to fix a hook-order crash (React #310). Added an error boundary in `src/main.tsx` with a sign-out/reload button. Verified `npm run build` and a mocked signed-in dashboard render.
+- Files touched: `src/App.tsx`, `src/main.tsx`, `PROJECT.md`
+- Approved by owner: yes
 
 ### Mon Dec 21 2026 — Form agent wired into app + n8n VM setup
 - What changed: `task:approve` / `task:skip` Telegram callbacks; `sendTelegramPhotoTo`; form task API routes; frontend task panel; n8n service on Oracle VM; `fill-form` workflow

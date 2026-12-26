@@ -912,6 +912,15 @@ function Scout() {
 
   const set = <K extends keyof Preferences>(k: K, v: Preferences[K]) => setPrefs((p) => (p ? { ...p, [k]: v } : p));
 
+  useEffect(() => {
+    const onChange = (event: Event) => {
+      const delta = Number((event as CustomEvent<number>).detail) || 0;
+      setApiBusy((count) => Math.max(0, count + delta));
+    };
+    window.addEventListener("jobscout:api", onChange);
+    return () => window.removeEventListener("jobscout:api", onChange);
+  }, []);
+
   if (!prefs) {
     return (
       <div className="page-load">
@@ -980,15 +989,6 @@ function Scout() {
       noteJob(job.id, "error", e instanceof Error ? e.message : "The feedback could not be written.");
     }
   };
-
-  useEffect(() => {
-    const onChange = (event: Event) => {
-      const delta = Number((event as CustomEvent<number>).detail) || 0;
-      setApiBusy((count) => Math.max(0, count + delta));
-    };
-    window.addEventListener("jobscout:api", onChange);
-    return () => window.removeEventListener("jobscout:api", onChange);
-  }, []);
 
   const requestTask = async (job: FoundJob) => {
     setTaskBusy((all) => [...all, job.id]);
